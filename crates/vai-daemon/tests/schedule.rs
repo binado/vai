@@ -271,7 +271,7 @@ fn a_running_job_keeps_its_cpus_until_its_process_ends() {
     let id = submit(&mut state, 4).unwrap();
     schedule(&mut state);
     let process = process(42, 7);
-    state.spawned(id, process, 3).unwrap();
+    state.spawned(id, process, BTreeMap::new(), 3).unwrap();
     assert_eq!(state.job(id).unwrap().record().started_ms(), Some(3));
 
     assert_eq!(state.cancel(id, 4), Ok(Cancellation::Signal(Some(process))));
@@ -299,7 +299,7 @@ fn cancelling_or_spawning_an_unknown_job_is_an_error() {
     );
     let id = submit(&mut state, 1).unwrap();
     assert_eq!(
-        state.spawned(id, process(1, 1), 0),
+        state.spawned(id, process(1, 1), BTreeMap::new(), 0),
         Err(StateError::NotRunning {
             id,
             state: JobState::Queued

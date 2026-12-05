@@ -32,7 +32,8 @@ on `serde` and `thiserror`: no tokio, no I/O, no CLI crates. `#![forbid(unsafe_c
   from disk or the socket is refused when its fields contradict its state. `Process`
   holds a pid that names one group (1 to `i32::MAX`, checked when read) and an opaque,
   optional start time; `Exit` is
-  `{"code": N}` or `{"signal": N}`. It never holds the environment.
+  `{"code": N}` or `{"signal": N}`. It never holds the submitted environment, only
+  `env_set`, the variables vai set, recorded by `record_spawn` (empty before the spawn).
 - **`ParseError`** — every `FromStr` and `Argv` error.
 
 ## Conventions

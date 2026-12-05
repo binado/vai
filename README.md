@@ -79,6 +79,7 @@ vai daemon [--cpus N] [start | stop [--force] | restart | status]
 `vai submit` queues one job with a per-user daemon. Jobs submitted to the same daemon share a budget of requested CPUs: a job starts once its `--cpus` (default 1) fit in what running jobs leave free. Queued jobs start in submit order, except that a later, smaller job starts while an earlier, larger one waits (FIFO with backfill). A job that needs more CPUs than the whole budget is refused. The budget is the number of physical cores, or `vai daemon --cpus N`, or `$VAI_CPUS`. It is a coordination, not a limit: vai does not stop a job from using more cores, and processes outside the daemon are not counted.
 
 - A job runs `ARGV` directly, never through a shell, in the caller's current directory and with the caller's environment, both captured at submission. Environment variables that are not UTF-8 are left out, with a warning. Its standard input is `/dev/null`, and it leads its own process group.
+- On top of the captured environment, every job gets `VAI_JOB_ID` (its id) and `CUDA_VISIBLE_DEVICES` (empty: there are no GPUs yet). `--threads` chooses the thread variables `OMP_NUM_THREADS`, `OPENBLAS_NUM_THREADS`, `MKL_NUM_THREADS`, `JULIA_NUM_THREADS` and `RAYON_NUM_THREADS`: `auto` (default) sets them to `--cpus`, `N` sets them to `N` whatever `--cpus`, and `off` sets none, leaving the captured environment as is. The variables vai sets override captured values, and are recorded as `env_set` in the job's record once it starts.
 - Each job has a directory under the state directory, `$XDG_STATE_HOME/vai` or `~/.local/state/vai`: `jobs/<id>/meta.json` is its record (the same JSON `vai show` prints), and `stdout.log` and `stderr.log` receive its output directly. The environment is never written to disk. Nothing is deleted automatically.
 - Ids are integers counting from 1, never reused. A `TARGET` is a job id (`12`), a job of a sweep (`grid.3`) or a whole sweep (`grid`); sweeps are not implemented yet, so sweep targets are unknown.
 - Any of these subcommands starts the daemon in the background when none is running, with its messages in `daemon.log`. `vai daemon` runs it in the foreground instead; `start`, `stop`, `restart` and `status` control the background one. `stop` is refused while jobs run, unless `--force`, which cancels them first. A daemon of another protocol version is refused with a hint to run `vai daemon restart`, which always stops the daemon with SIGTERM (its jobs keep running and are recovered) and starts a new one.
@@ -103,7 +104,7 @@ Output:
 
 Errors, such as an unknown id or a job larger than the budget, exit 1; usage errors exit 2. `DURATION` is a number of seconds, optionally followed by `s`, `m` or `h`.
 
-Not implemented yet: `--threads` is recorded but no thread variables are set, and `submit --sweep`, `--max-running`, GPUs, `vai clean` and `vai mcp` do not exist yet (`submit --sweep` exits 1 with `` `vai submit --sweep` is not implemented yet ``). The daemon runs on Unix only.
+Not implemented yet: `submit --sweep`, `--max-running`, GPUs, `vai clean` and `vai mcp` do not exist yet (`submit --sweep` exits 1 with `` `vai submit --sweep` is not implemented yet ``). The daemon runs on Unix only.
 
 ## Caveats
 

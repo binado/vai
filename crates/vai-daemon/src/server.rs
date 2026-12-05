@@ -23,6 +23,7 @@ use vai_proto::{
     Wait,
 };
 
+use crate::environment::job_env;
 use crate::process::{self, GRACE};
 use crate::state::Cancellation;
 use crate::{End, Paths, State, StateError, Store, StoreError, schedule, watch as orphan};
@@ -767,9 +768,10 @@ impl Daemon {
             }
             let job = shared.state.job(id).expect("started jobs exist");
             let env = job.env().cloned().unwrap_or_default();
-            match process::spawn(&shared.store, job.record(), &env) {
+            let env_set = job_env(job.record());
+            match process::spawn(&shared.store, job.record(), &env, &env_set) {
                 Ok((child, process)) => {
-                    if let Err(error) = shared.state.spawned(id, process, now_ms()) {
+                    if let Err(error) = shared.state.spawned(id, process, env_set, now_ms()) {
                         eprintln!("vai: {error}");
                     }
                     shared.changed(id);
