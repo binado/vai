@@ -266,12 +266,19 @@ impl State {
         }
     }
 
-    /// Records that the running job `id` was spawned at `now_ms` as `process`.
+    /// Records that the running job `id` was spawned at `now_ms` as `process`,
+    /// with `env_set` the variables vai set for it.
     ///
     /// # Errors
     ///
     /// [`StateError::UnknownJob`], or [`StateError::NotRunning`].
-    pub fn spawned(&mut self, id: JobId, process: Process, now_ms: u64) -> Result<(), StateError> {
+    pub fn spawned(
+        &mut self,
+        id: JobId,
+        process: Process,
+        env_set: BTreeMap<String, String>,
+        now_ms: u64,
+    ) -> Result<(), StateError> {
         let job = self.jobs.get_mut(&id).ok_or(StateError::UnknownJob(id))?;
         if job.state() != JobState::Running {
             return Err(StateError::NotRunning {
@@ -279,7 +286,7 @@ impl State {
                 state: job.state(),
             });
         }
-        job.record.record_spawn(now_ms, process)?;
+        job.record.record_spawn(now_ms, process, env_set)?;
         Ok(())
     }
 

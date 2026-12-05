@@ -22,6 +22,7 @@ server. Unix only. `#![forbid(unsafe_code)]`: platform calls go through `nix`,
 - **`schedule`** — `schedule(&mut State) -> Vec<Start>`: FIFO with backfill over the
   queued jobs. It decides with a local free-CPU count, then calls the crate-private
   `State::start` for each job it picked.
+- **`environment`** — `job_env(&JobRecord)`: the variables vai sets for a job (thread variables per `threads`, `CUDA_VISIBLE_DEVICES`, `VAI_JOB_ID`); pure. The server computes them at spawn, `process::spawn` applies them over the submitted environment, and they are recorded in the job's `env_set` with the process. `VAI_SWEEP*` belong here when sweeps arrive.
 - **`paths`** — `Paths`: `$XDG_STATE_HOME/vai` (absolute only) or
   `~/.local/state/vai`, and the files under it (`vai.sock`, `daemon.lock`,
   `daemon.log`, `next_id`, `jobs/<id>/{meta.json,stdout.log,stderr.log}`,
@@ -50,7 +51,7 @@ server. Unix only. `#![forbid(unsafe_code)]`: platform calls go through `nix`,
 
 ## Not yet
 
-GPUs, sweeps and `max_running`, pause/resume, thread variables, provenance and
+GPUs, sweeps and `max_running`, pause/resume, provenance and
 rusage. Add each with its tests, following `DESIGN.md`.
 
 ## Testing

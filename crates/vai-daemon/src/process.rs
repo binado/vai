@@ -20,12 +20,13 @@ pub(crate) const GRACE: Duration = Duration::from_secs(5);
 /// How often a process group is checked while it should be ending.
 const PROBE: Duration = Duration::from_millis(100);
 
-/// Spawns `record`'s command with `env`, leading its own process group, with
+/// Spawns `record`'s command with `env` and then `env_set` on top, leading its own process group, with
 /// standard input on `/dev/null` and its output appended to its log files.
 pub(crate) fn spawn(
     store: &Store,
     record: &JobRecord,
     env: &BTreeMap<String, String>,
+    env_set: &BTreeMap<String, String>,
 ) -> io::Result<(Child, Process)> {
     let (stdout, stderr) = store
         .open_logs(record.id())
@@ -36,6 +37,7 @@ pub(crate) fn spawn(
         .current_dir(record.cwd())
         .env_clear()
         .envs(env)
+        .envs(env_set)
         .stdin(Stdio::null())
         .stdout(stdout)
         .stderr(stderr)

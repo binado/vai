@@ -307,7 +307,11 @@ fn a_finished_record_keeps_its_process_and_exit() {
     let mut record = record();
     record.mark_running().unwrap();
     record
-        .record_spawn(2_000, Process::new(123, Some(99)).unwrap())
+        .record_spawn(
+            2_000,
+            Process::new(123, Some(99)).unwrap(),
+            BTreeMap::from([("OMP_NUM_THREADS".to_owned(), "2".to_owned())]),
+        )
         .unwrap();
     record
         .end(JobState::Failed, 3_000, Some(Exit::Signal(15)))
@@ -317,6 +321,7 @@ fn a_finished_record_keeps_its_process_and_exit() {
     assert_eq!(value["process"], json!({"pid": 123, "start_time": 99}));
     assert_eq!(value["exit"], json!({"signal": 15}));
     assert_eq!(value["state"], "failed");
+    assert_eq!(value["env_set"], json!({"OMP_NUM_THREADS": "2"}));
     let back: JobRecord = serde_json::from_value(value).unwrap();
     assert_eq!(back, record);
     assert_eq!(back.process().unwrap().pid(), 123);
@@ -405,6 +410,7 @@ fn a_record_whose_fields_contradict_its_state_is_refused() {
     let contradictions = [
         json!({"state": "queued", "ended_ms": 2_000}),
         json!({"state": "stale", "process": {"pid": 5}, "started_ms": 1_500}),
+        json!({"state": "queued", "env_set": {"VAI_JOB_ID": "5"}}),
         json!({"state": "running", "started_ms": 1_500}),
         json!({"state": "succeeded"}),
         json!({"state": "succeeded", "ended_ms": 2_000, "exit": {"signal": 9}}),
@@ -433,7 +439,7 @@ fn a_record_moves_only_along_legal_transitions() {
     );
     assert!(
         queued
-            .record_spawn(1, Process::new(5, None).unwrap())
+            .record_spawn(1, Process::new(5, None).unwrap(), BTreeMap::new())
             .is_err()
     );
     assert!(queued.requeue().is_err());

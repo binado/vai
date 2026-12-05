@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 
@@ -36,6 +37,8 @@ pub struct JobRecord {
     process: Option<Process>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     exit: Option<Exit>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    env_set: BTreeMap<String, String>,
 }
 
 impl JobRecord {
@@ -55,6 +58,7 @@ impl JobRecord {
             ended_ms: None,
             process: None,
             exit: None,
+            env_set: BTreeMap::new(),
         }
     }
 
@@ -123,6 +127,12 @@ impl JobRecord {
         self.exit
     }
 
+    /// The environment variables vai set for it, on top of the submitted
+    /// environment. Empty until it is spawned.
+    pub fn env_set(&self) -> &BTreeMap<String, String> {
+        &self.env_set
+    }
+
     /// Starts a queued job: it holds CPUs from now on, but has no process yet.
     ///
     /// # Errors
@@ -134,18 +144,25 @@ impl JobRecord {
         Ok(())
     }
 
-    /// Records that a running job was spawned at `now_ms` as `process`.
+    /// Records that a running job was spawned at `now_ms` as `process`, with
+    /// `env_set` the variables vai set for it.
     ///
     /// # Errors
     ///
     /// [`TransitionError`] unless it is running and was not spawned yet.
-    pub fn record_spawn(&mut self, now_ms: u64, process: Process) -> Result<(), TransitionError> {
+    pub fn record_spawn(
+        &mut self,
+        now_ms: u64,
+        process: Process,
+        env_set: BTreeMap<String, String>,
+    ) -> Result<(), TransitionError> {
         self.allow(JobState::Running, &[JobState::Running])?;
         if self.process.is_some() {
             return Err(self.refuse(JobState::Running));
         }
         self.started_ms = Some(now_ms);
         self.process = Some(process);
+        self.env_set = env_set;
         Ok(())
     }
 
@@ -243,11 +260,12 @@ impl JobRecord {
         let unstarted = self.started_ms.is_none()
             && self.process.is_none()
             && self.ended_ms.is_none()
-            && self.exit.is_none();
+            && self.exit.is_none()
+            && self.env_set.is_empty();
         match state {
-            JobState::Queued | JobState::Paused | JobState::Stale if !unstarted => {
-                Some(format!("a {state} job has not started, ended or exited"))
-            }
+            JobState::Queued | JobState::Paused | JobState::Stale if !unstarted => Some(format!(
+                "a {state} job has not started, ended, exited or had its environment set"
+            )),
             JobState::Running | JobState::Orphaned
                 if self.ended_ms.is_some()
                     || self.exit.is_some()
@@ -325,6 +343,8 @@ struct RawRecord {
     process: Option<Process>,
     #[serde(default)]
     exit: Option<Exit>,
+    #[serde(default)]
+    env_set: BTreeMap<String, String>,
 }
 
 impl TryFrom<RawRecord> for JobRecord {
@@ -345,6 +365,7 @@ impl TryFrom<RawRecord> for JobRecord {
             ended_ms: raw.ended_ms,
             process: raw.process,
             exit: raw.exit,
+            env_set: raw.env_set,
         };
         match record.contradiction() {
             Some(reason) => Err(reason),
