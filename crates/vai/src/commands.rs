@@ -10,9 +10,8 @@ use std::time::{Duration, Instant};
 use serde_json::json;
 use vai_daemon::{Config, DaemonError, Paths, serve, signal_stop};
 use vai_proto::{
-    Argv, Cancel, Clean, JobRecord, JobState, LogRange, LogStream, Logs, Pause, Provenance,
-    Request, Response, Resubmit, Resume, Show, Shutdown, Status, Submit, SubmitSweep, SweepName,
-    Target, Wait,
+    Argv, Cancel, Clean, JobRecord, JobState, LogRange, LogStream, Logs, Pause, Request, Response,
+    Resubmit, Resume, Show, Shutdown, Status, Submit, SubmitSweep, SweepName, Target, Wait,
 };
 
 use crate::cli::jobs;
@@ -416,13 +415,11 @@ pub fn clean(args: &jobs::Clean) -> Result<Exit, Error> {
 
 pub fn resubmit(args: &jobs::Resubmit) -> Result<Exit, Error> {
     let env = environment();
-    let provenance = Provenance::new(provenance::environment(&env));
     let request = if args.stale {
         Resubmit::all_stale(env)
     } else {
         Resubmit::new(args.targets.clone(), env)
-    }
-    .with_provenance(provenance);
+    };
     let mut client = Client::connect_or_start(&paths()?)?;
     match client.request(&Request::Resubmit(request))? {
         Response::Resubmitted { ids } => print_ids(&ids),

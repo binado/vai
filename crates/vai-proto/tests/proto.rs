@@ -5,10 +5,10 @@ use std::time::Duration;
 
 use serde_json::json;
 use vai_proto::{
-    Argv, Cancel, Clean, EnvEntry, Exit, GitRecord, Handshake, JobId, JobRecord, JobState,
-    LogRange, LogStream, Logs, ParseError, Pause, Process, Provenance, Request, RequestError,
-    Response, Resubmit, Resume, Rusage, Show, Shutdown, Status, Submit, SubmitSweep, SweepJob,
-    SweepName, SweepRecord, Target, Threads, Wait,
+    Argv, Cancel, Clean, Exit, GitRecord, Handshake, JobId, JobRecord, JobState, LogRange,
+    LogStream, Logs, ParseError, Pause, Process, Provenance, Request, RequestError, Response,
+    Resubmit, Resume, Rusage, Show, Shutdown, Status, Submit, SubmitSweep, SweepJob, SweepName,
+    SweepRecord, Target, Threads, Wait,
 };
 
 fn argv(words: &[&str]) -> Argv {
@@ -628,7 +628,7 @@ fn a_record_moves_only_along_legal_transitions() {
             .record_spawn(1, Process::new(5, None).unwrap(), BTreeMap::new())
             .is_err()
     );
-    assert!(queued.requeue(None).is_err());
+    assert!(queued.requeue().is_err());
     assert_eq!(queued, record(), "a refused transition changes nothing");
 
     queued.mark_running().unwrap();
@@ -646,12 +646,10 @@ fn a_record_moves_only_along_legal_transitions() {
 
 // Provenance
 
-const HASH: &str = "1ec1c26b50d5d3c58d9583181af8076655fe00756bf7285940ba3670f99fcba0";
-
 fn provenance(checkout: GitRecord) -> Provenance {
     Provenance::new(BTreeMap::from([
-        ("PATH".to_owned(), EnvEntry::Value("/bin".to_owned())),
-        ("MY_TOKEN".to_owned(), EnvEntry::sha256(HASH).unwrap()),
+        ("PATH".to_owned(), "/bin".to_owned()),
+        ("OMP_NUM_THREADS".to_owned(), "3".to_owned()),
     ]))
     .with_checkout(checkout)
 }
@@ -664,7 +662,7 @@ fn provenance_round_trips_through_submit_and_the_record() {
     let value = round_trip(&Request::Submit(submit.clone()));
     assert_eq!(
         value["provenance"]["env"],
-        json!({"PATH": {"value": "/bin"}, "MY_TOKEN": {"sha256": HASH}})
+        json!({"PATH": "/bin", "OMP_NUM_THREADS": "3"})
     );
     assert_eq!(
         value["provenance"]["checkout_at_submission"],
@@ -697,13 +695,6 @@ fn a_submit_without_provenance_is_accepted() {
 
 #[test]
 fn malformed_provenance_is_refused() {
-    assert_eq!(
-        EnvEntry::sha256("ABC"),
-        Err(ParseError::Sha256("ABC".to_owned()))
-    );
-    assert!(serde_json::from_value::<EnvEntry>(json!({"sha256": "abc"})).is_err());
-    let upper = HASH.to_uppercase();
-    assert!(serde_json::from_value::<EnvEntry>(json!({"sha256": upper})).is_err());
     for git in [
         json!({"commit": "", "dirty": false}),
         json!({"commit": "a", "dirty": false, "diff": "x"}),
@@ -714,47 +705,13 @@ fn malformed_provenance_is_refused() {
 }
 
 #[test]
-fn a_requeue_records_the_hashed_variables_that_changed() {
-    let other = "0".repeat(64);
-    let entries = |token: &str, extra: Option<&str>| {
-        let mut env = BTreeMap::from([
-            ("PATH".to_owned(), EnvEntry::Value("/new".to_owned())),
-            ("MY_TOKEN".to_owned(), EnvEntry::sha256(token).unwrap()),
-            ("SAME".to_owned(), EnvEntry::sha256(HASH).unwrap()),
-            // Hashed at submission, stored in full now: the allowlist changed.
-            ("SWITCHED".to_owned(), EnvEntry::Value("v".to_owned())),
-        ]);
-        if let Some(hash) = extra {
-            env.insert("ADDED".to_owned(), EnvEntry::sha256(hash).unwrap());
-        }
-        Provenance::new(env)
-    };
-    let submit = Submit::new(argv(&["true"]), PathBuf::from("/")).with_provenance(Provenance::new(
-        BTreeMap::from([
-            ("PATH".to_owned(), EnvEntry::Value("/old".to_owned())),
-            ("MY_TOKEN".to_owned(), EnvEntry::sha256(HASH).unwrap()),
-            ("SAME".to_owned(), EnvEntry::sha256(HASH).unwrap()),
-            ("GONE".to_owned(), EnvEntry::sha256(HASH).unwrap()),
-            ("SWITCHED".to_owned(), EnvEntry::sha256(HASH).unwrap()),
-        ]),
-    ));
+fn a_requeue_keeps_the_provenance_of_the_submission() {
+    let dirty = provenance(GitRecord::clean("abc123"));
+    let submit = Submit::new(argv(&["true"]), PathBuf::from("/")).with_provenance(dirty.clone());
     let mut record = JobRecord::queued(JobId::new(1), &submit, 0);
     record.mark_stale().unwrap();
-    record
-        .requeue(Some(&entries(&other, Some(&other))))
-        .unwrap();
-    assert_eq!(
-        record.provenance().unwrap().resubmit_changed(),
-        ["ADDED", "GONE", "MY_TOKEN"],
-        "a variable whose representation changed is not listed"
-    );
-
-    record.mark_stale().unwrap();
-    record.requeue(None).unwrap();
-    assert!(
-        record.provenance().unwrap().resubmit_changed().is_empty(),
-        "a resubmission that says nothing about its environment reports no change"
-    );
+    record.requeue().unwrap();
+    assert_eq!(record.provenance(), Some(&dirty));
 }
 
 #[test]
