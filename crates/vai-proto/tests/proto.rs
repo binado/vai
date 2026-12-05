@@ -6,8 +6,8 @@ use std::time::Duration;
 use serde_json::json;
 use vai_proto::{
     Argv, Cancel, Exit, Handshake, JobId, JobRecord, JobState, LogRange, LogStream, Logs,
-    ParseError, Process, Request, RequestError, Response, Resubmit, Show, Shutdown, Status, Submit,
-    SweepName, Target, Threads, Wait,
+    ParseError, Process, Request, RequestError, Response, Resubmit, Rusage, Show, Shutdown, Status,
+    Submit, SweepName, Target, Threads, Wait,
 };
 
 fn argv(words: &[&str]) -> Argv {
@@ -450,4 +450,60 @@ fn a_record_moves_only_along_legal_transitions() {
     assert!(queued.end(JobState::Running, 2, None).is_err());
     queued.end(JobState::Cancelled, 2, None).unwrap();
     assert!(queued.mark_running().is_err(), "a final job stays final");
+}
+
+#[test]
+fn a_reaped_record_round_trips_its_rusage() {
+    let mut record = record();
+    record.mark_running().unwrap();
+    record
+        .record_spawn(2_000, Process::new(123, None).unwrap())
+        .unwrap();
+    let usage = Rusage::new(4096, 1_500, 250);
+    record
+        .end_with_usage(JobState::Succeeded, 3_000, Some(Exit::Code(0)), Some(usage))
+        .unwrap();
+
+    let value = serde_json::to_value(&record).unwrap();
+    assert_eq!(
+        value["rusage"],
+        json!({"max_rss_bytes": 4096, "user_us": 1500, "system_us": 250})
+    );
+    let back: JobRecord = serde_json::from_value(value).unwrap();
+    assert_eq!(back, record);
+    assert_eq!(back.rusage(), Some(usage));
+}
+
+#[test]
+fn a_record_refuses_a_rusage_its_state_cannot_have() {
+    let usage = Rusage::new(1, 2, 3);
+    let mut queued = record();
+    assert!(
+        queued
+            .end_with_usage(JobState::Cancelled, 1, None, Some(usage))
+            .is_err(),
+        "a job that never spawned has no usage"
+    );
+    queued.mark_running().unwrap();
+    assert!(
+        queued
+            .end_with_usage(JobState::Failed, 2, None, Some(usage))
+            .is_err(),
+        "nor one that was running but not spawned"
+    );
+    queued
+        .record_spawn(1, Process::new(5, None).unwrap())
+        .unwrap();
+    assert!(
+        queued
+            .end_with_usage(JobState::Lost, 2, None, Some(usage))
+            .is_err()
+    );
+
+    let mut value = serde_json::to_value(record()).unwrap();
+    value["rusage"] = json!({"max_rss_bytes": 1, "user_us": 2, "system_us": 3});
+    assert!(
+        serde_json::from_value::<JobRecord>(value).is_err(),
+        "a queued record carries no rusage"
+    );
 }

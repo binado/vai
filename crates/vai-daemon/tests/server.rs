@@ -187,12 +187,31 @@ async fn a_job_runs_to_success_with_its_output_in_its_logs() {
     assert_eq!(jobs[0].state(), JobState::Succeeded);
     assert_eq!(jobs[0].exit(), Some(Exit::Code(0)));
     assert!(jobs[0].process().is_some() && jobs[0].ended_ms().is_some());
+    assert!(jobs[0].rusage().is_some());
     assert_eq!(daemon.logs(Logs::new(Target::Job(id))).await.0, "out\n");
     let stderr = Logs::new(Target::Job(id)).with_stream(LogStream::Stderr);
     assert_eq!(daemon.logs(stderr).await.0, "err\n");
     let store = Store::open(daemon.paths.clone()).unwrap();
     assert_eq!(store.read(id).unwrap(), jobs[0], "meta.json is up to date");
     assert_eq!(store.next_id().unwrap(), JobId::new(2));
+    daemon.shut_down().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_job_records_its_peak_memory_and_cpu_time() {
+    let daemon = start(1).await;
+    // Sorting one 50 MB line holds it in memory and costs CPU time.
+    let script = "head -c 50000000 /dev/zero | tr '\\0' a | sort >/dev/null";
+    let id = daemon.submit(1, &["sh", "-c", script]).await;
+
+    let (jobs, _) = daemon.wait(&[id], None).await;
+
+    assert_eq!(jobs[0].state(), JobState::Succeeded);
+    let usage = jobs[0].rusage().expect("a reaped job has a usage");
+    assert!(usage.max_rss_bytes() >= 50_000_000, "{usage:?}");
+    assert!(usage.user_us() + usage.system_us() > 0, "{usage:?}");
+    let store = Store::open(daemon.paths.clone()).unwrap();
+    assert_eq!(store.read(id).unwrap().rusage(), Some(usage));
     daemon.shut_down().await;
 }
 
@@ -206,7 +225,9 @@ async fn a_failing_or_unstartable_job_fails() {
 
     assert_eq!(jobs[0].state(), JobState::Failed);
     assert_eq!(jobs[0].exit(), Some(Exit::Code(3)));
+    assert!(jobs[0].rusage().is_some(), "a failed job was reaped too");
     assert_eq!(jobs[1].state(), JobState::Failed);
+    assert_eq!(jobs[1].rusage(), None, "a job that did not start has none");
     let stderr = Logs::new(Target::Job(missing)).with_stream(LogStream::Stderr);
     let (text, _) = daemon.logs(stderr).await;
     assert!(text.starts_with("vai: failed to start:"), "{text}");
@@ -293,7 +314,12 @@ async fn cancelling_kills_the_whole_process_group() {
     let (jobs, _) = daemon.wait(&[running, queued], None).await;
     assert_eq!(jobs[0].state(), JobState::Cancelled);
     assert_eq!(jobs[0].exit(), Some(Exit::Signal(15)));
+    assert!(
+        jobs[0].rusage().is_some(),
+        "a cancelled running job was reaped"
+    );
     assert_eq!(jobs[1].state(), JobState::Cancelled);
+    assert_eq!(jobs[1].rusage(), None);
     assert_eq!(
         jobs[1].started_ms(),
         None,
@@ -448,6 +474,7 @@ async fn a_restarted_daemon_orphans_live_jobs_and_stales_queued_ones() {
     let (jobs, _) = daemon.wait(&[JobId::new(1), fresh], None).await;
     assert_eq!(jobs[0].state(), JobState::Lost);
     assert_eq!(jobs[0].exit(), None);
+    assert_eq!(jobs[0].rusage(), None, "a lost job was not reaped by us");
     assert!(!group_exists(pid), "lost only once the whole group ended");
     assert_eq!(jobs[1].state(), JobState::Succeeded);
 

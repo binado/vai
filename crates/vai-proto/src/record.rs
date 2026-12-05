@@ -36,6 +36,8 @@ pub struct JobRecord {
     process: Option<Process>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     exit: Option<Exit>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    rusage: Option<Rusage>,
 }
 
 impl JobRecord {
@@ -55,6 +57,7 @@ impl JobRecord {
             ended_ms: None,
             process: None,
             exit: None,
+            rusage: None,
         }
     }
 
@@ -121,6 +124,13 @@ impl JobRecord {
     /// How its process exited, when that is known.
     pub fn exit(&self) -> Option<Exit> {
         self.exit
+    }
+
+    /// What its process used, when it was spawned, ended and was reaped by
+    /// the daemon that ran it. A job that could not start, was cancelled
+    /// before it started, or was lost has none.
+    pub fn rusage(&self) -> Option<Rusage> {
+        self.rusage
     }
 
     /// Starts a queued job: it holds CPUs from now on, but has no process yet.
@@ -198,6 +208,23 @@ impl JobRecord {
         now_ms: u64,
         exit: Option<Exit>,
     ) -> Result<(), TransitionError> {
+        self.end_with_usage(to, now_ms, exit, None)
+    }
+
+    /// Like [`JobRecord::end`], also recording what the process used.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`JobRecord::end`], and [`TransitionError::Usage`] when
+    /// `rusage` is given for a job that was never spawned or that ended as
+    /// lost.
+    pub fn end_with_usage(
+        &mut self,
+        to: JobState,
+        now_ms: u64,
+        exit: Option<Exit>,
+        rusage: Option<Rusage>,
+    ) -> Result<(), TransitionError> {
         let from: &[JobState] = match to {
             JobState::Cancelled => &[
                 JobState::Queued,
@@ -215,9 +242,13 @@ impl JobRecord {
         if !exit_fits(to, exit) {
             return Err(TransitionError::Exit { id: self.id, to });
         }
+        if rusage.is_some() && !usage_fits(to, self.process.is_some()) {
+            return Err(TransitionError::Usage { id: self.id, to });
+        }
         self.state = to;
         self.ended_ms = Some(now_ms);
         self.exit = exit;
+        self.rusage = rusage;
         Ok(())
     }
 
@@ -243,7 +274,8 @@ impl JobRecord {
         let unstarted = self.started_ms.is_none()
             && self.process.is_none()
             && self.ended_ms.is_none()
-            && self.exit.is_none();
+            && self.exit.is_none()
+            && self.rusage.is_none();
         match state {
             JobState::Queued | JobState::Paused | JobState::Stale if !unstarted => {
                 Some(format!("a {state} job has not started, ended or exited"))
@@ -251,6 +283,7 @@ impl JobRecord {
             JobState::Running | JobState::Orphaned
                 if self.ended_ms.is_some()
                     || self.exit.is_some()
+                    || self.rusage.is_some()
                     || self.started_ms.is_some() != self.process.is_some() =>
             {
                 Some(format!(
@@ -266,7 +299,21 @@ impl JobRecord {
             }
             _ => None,
         }
+        .or_else(|| {
+            (self.rusage.is_some() && !usage_fits(state, self.process.is_some()))
+                .then(|| format!("a {state} job has no resource usage to record"))
+        })
     }
+}
+
+/// Whether a job that ended in `state`, spawned or not, can have a recorded
+/// resource usage: only one whose process the daemon reaped.
+fn usage_fits(state: JobState, spawned: bool) -> bool {
+    spawned
+        && matches!(
+            state,
+            JobState::Succeeded | JobState::Failed | JobState::Cancelled
+        )
 }
 
 /// Whether a job that ended in `state` can have exited as `exit`.
@@ -301,6 +348,15 @@ pub enum TransitionError {
         /// The final state it was asked to end in.
         to: JobState,
     },
+
+    /// The job has no resource usage to record.
+    #[error("job {id} cannot end as {to} with a resource usage")]
+    Usage {
+        /// The job.
+        id: JobId,
+        /// The final state it was asked to end in.
+        to: JobState,
+    },
 }
 
 /// A record as it is read, before its fields are checked against its state.
@@ -325,6 +381,8 @@ struct RawRecord {
     process: Option<Process>,
     #[serde(default)]
     exit: Option<Exit>,
+    #[serde(default)]
+    rusage: Option<Rusage>,
 }
 
 impl TryFrom<RawRecord> for JobRecord {
@@ -345,6 +403,7 @@ impl TryFrom<RawRecord> for JobRecord {
             ended_ms: raw.ended_ms,
             process: raw.process,
             exit: raw.exit,
+            rusage: raw.rusage,
         };
         match record.contradiction() {
             Some(reason) => Err(reason),
@@ -413,4 +472,41 @@ pub enum Exit {
     Code(i32),
     /// It was killed by this signal.
     Signal(i32),
+}
+
+/// What a job's process used, as the operating system reported it when the
+/// daemon reaped the process. It covers the descendants the process waited
+/// for, not those it left behind.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct Rusage {
+    max_rss_bytes: u64,
+    user_us: u64,
+    system_us: u64,
+}
+
+impl Rusage {
+    /// A peak resident set size of `max_rss_bytes` bytes, and `user_us` and
+    /// `system_us` microseconds of CPU time spent in user and kernel mode.
+    pub fn new(max_rss_bytes: u64, user_us: u64, system_us: u64) -> Self {
+        Self {
+            max_rss_bytes,
+            user_us,
+            system_us,
+        }
+    }
+
+    /// The peak resident set size, in bytes.
+    pub fn max_rss_bytes(&self) -> u64 {
+        self.max_rss_bytes
+    }
+
+    /// The CPU time spent in user mode, in microseconds.
+    pub fn user_us(&self) -> u64 {
+        self.user_us
+    }
+
+    /// The CPU time spent in kernel mode, in microseconds.
+    pub fn system_us(&self) -> u64 {
+        self.system_us
+    }
 }

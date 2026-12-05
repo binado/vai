@@ -2,7 +2,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
 
 use thiserror::Error;
-use vai_proto::{Exit, JobId, JobRecord, JobState, Process, Submit, Target, TransitionError};
+use vai_proto::{
+    Exit, JobId, JobRecord, JobState, Process, Rusage, Submit, Target, TransitionError,
+};
 
 /// What the daemon knows about its jobs and its CPU budget.
 ///
@@ -295,6 +297,7 @@ impl State {
         id: JobId,
         end: End,
         exit: Option<Exit>,
+        rusage: Option<Rusage>,
         now_ms: u64,
     ) -> Result<(), StateError> {
         let job = self.jobs.get_mut(&id).ok_or(StateError::UnknownJob(id))?;
@@ -304,7 +307,8 @@ impl State {
                 state: job.state(),
             });
         }
-        job.record.end(end.into(), now_ms, exit)?;
+        job.record
+            .end_with_usage(end.into(), now_ms, exit, rusage)?;
         job.env = None;
         self.reserved -= job.cpus().get();
         Ok(())

@@ -3,14 +3,14 @@
 
 use std::collections::BTreeMap;
 use std::io;
-use std::os::unix::process::ExitStatusExt;
-use std::process::{ExitStatus, Stdio};
+use std::os::unix::process::{CommandExt, ExitStatusExt};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::Duration;
 
 use nix::sys::signal::{Signal, killpg};
 use nix::unistd::Pid;
-use tokio::process::{Child, Command};
-use vai_proto::{Exit, JobRecord, Process};
+use vai_proto::{Exit, JobRecord, Process, Rusage};
+use wait4::Wait4;
 
 use crate::Store;
 
@@ -41,13 +41,29 @@ pub(crate) fn spawn(
         .stderr(stderr)
         .process_group(0)
         .spawn()?;
-    let pid = child
-        .id()
-        .ok_or_else(|| io::Error::other("the child has no pid"))?;
+    let pid = child.id();
     // A command that exits at once may be gone before its start time is read:
     // it is then recognized by its group alone.
     let process = Process::new(pid, start_time(pid)).map_err(io::Error::other)?;
     Ok((child, process))
+}
+
+/// Reaps `child`, blocking the calling thread until it exits: its exit
+/// status, and what it used.
+pub(crate) fn reap(mut child: Child) -> io::Result<(ExitStatus, Rusage)> {
+    let usage = loop {
+        match child.wait4() {
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            result => break result?,
+        }
+    };
+    let micros = |time: Duration| u64::try_from(time.as_micros()).unwrap_or(u64::MAX);
+    let rusage = Rusage::new(
+        usage.rusage.maxrss,
+        micros(usage.rusage.utime),
+        micros(usage.rusage.stime),
+    );
+    Ok((usage.status, rusage))
 }
 
 /// How `status` ended, as recorded.

@@ -3,7 +3,8 @@
 The daemon, built bottom-up from `DESIGN.md`: the state and the scheduling policy
 (pure, tested with plain `#[test]`s), the store, process handling, and the tokio
 server. Unix only. `#![forbid(unsafe_code)]`: platform calls go through `nix`,
-`rustix` (Linux) and `libproc` (macOS).
+`rustix` (Linux), `libproc` (macOS) and `wait4` (reaping a job's leader with its rusage;
+neither `nix` nor `rustix` exposes `wait4`).
 
 ## Modules
 
@@ -30,7 +31,7 @@ server. Unix only. `#![forbid(unsafe_code)]`: platform calls go through `nix`,
 - **`store`** — `Store`: creates the directories (0700), writes `meta.json` and
   `next_id` atomically (`.partial`, fsync, rename), `scan`s records back (skipping
   and reporting bad ones), and opens the logs for appending.
-- **`process`** (private) — spawns a job in its own process group with output on its
+- **`process`** (private) — spawns a job (a `std` child, reaped by `reap` on a blocking thread with `wait4`) in its own process group with output on its
   log files; reads a process's start time (`/proc/<pid>/stat` on Linux, `libproc` on
   macOS); `alive`, `terminate` (SIGTERM, then SIGKILL after the grace).
 - **`watch`** (private) — waits for an orphan: the leader's exit on a blocking
@@ -50,8 +51,7 @@ server. Unix only. `#![forbid(unsafe_code)]`: platform calls go through `nix`,
 
 ## Not yet
 
-GPUs, sweeps and `max_running`, pause/resume, thread variables, provenance and
-rusage. Add each with its tests, following `DESIGN.md`.
+GPUs, sweeps and `max_running`, pause/resume, thread variables and provenance. Add each with its tests, following `DESIGN.md`.
 
 ## Testing
 

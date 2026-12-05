@@ -11,10 +11,10 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use nix::fcntl::{Flock, FlockArg};
+use std::process::Child;
 use thiserror::Error;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
-use tokio::process::Child;
 use tokio::sync::{Notify, watch};
 use tokio::task::JoinHandle;
 use vai_proto::{
@@ -426,13 +426,19 @@ impl Shared {
 
     /// Ends a job that held a reservation, as cancelled if it was being
     /// cancelled.
-    fn end(&mut self, id: JobId, end: End, exit: Option<vai_proto::Exit>) {
+    fn end(
+        &mut self,
+        id: JobId,
+        end: End,
+        exit: Option<vai_proto::Exit>,
+        rusage: Option<vai_proto::Rusage>,
+    ) {
         let end = if self.cancelling.remove(&id) {
             End::Cancelled
         } else {
             end
         };
-        if let Err(error) = self.state.finish(id, end, exit, now_ms()) {
+        if let Err(error) = self.state.finish(id, end, exit, rusage, now_ms()) {
             eprintln!("vai: {error}");
         }
         self.changed(id);
@@ -473,7 +479,7 @@ impl Daemon {
             .job(id)
             .is_some_and(|job| job.state().holds_reservation())
         {
-            shared.end(id, End::Failed, None);
+            shared.end(id, End::Failed, None, None);
         }
         drop(shared);
         self.wake.notify_one();
@@ -726,7 +732,7 @@ impl Daemon {
             if let Err(error) = shared.persist(id) {
                 eprintln!("vai: job {id} failed to start: {error}");
                 note_spawn_failure(&shared.store.paths().stderr(id), &error);
-                shared.end(id, End::Failed, None);
+                shared.end(id, End::Failed, None, None);
                 failed = true;
                 continue;
             }
@@ -743,7 +749,7 @@ impl Daemon {
                 Err(error) => {
                     eprintln!("vai: job {id} failed to start: {error}");
                     note_spawn_failure(&shared.store.paths().stderr(id), &error);
-                    shared.end(id, End::Failed, None);
+                    shared.end(id, End::Failed, None, None);
                     failed = true;
                 }
             }
@@ -751,29 +757,33 @@ impl Daemon {
         (children, failed)
     }
 
-    async fn supervise(self: Arc<Self>, id: JobId, mut child: Child) {
+    async fn supervise(self: Arc<Self>, id: JobId, child: Child) {
         let pgid = child.id();
-        let status = child.wait().await;
+        let reaped = tokio::task::spawn_blocking(move || process::reap(child))
+            .await
+            .unwrap_or_else(|error| Err(io::Error::other(error)));
         // A cancelled job keeps its CPUs until its whole group is gone: the
         // leader may exit on SIGTERM while a descendant waits for SIGKILL.
-        if let Some(pgid) = pgid.filter(|_| self.lock().cancelling.contains(&id)) {
+        if self.lock().cancelling.contains(&id) {
             process::until_group_gone(pgid).await;
         }
-        let (end, exit) = match status {
-            Ok(status) if status.success() => (End::Succeeded, process::exit(status)),
-            Ok(status) => (End::Failed, process::exit(status)),
+        let (end, exit, rusage) = match reaped {
+            Ok((status, rusage)) if status.success() => {
+                (End::Succeeded, process::exit(status), Some(rusage))
+            }
+            Ok((status, rusage)) => (End::Failed, process::exit(status), Some(rusage)),
             Err(error) => {
                 eprintln!("vai: waiting for job {id}: {error}");
-                (End::Failed, None)
+                (End::Failed, None, None)
             }
         };
-        self.lock().end(id, end, exit);
+        self.lock().end(id, end, exit, rusage);
         self.wake.notify_one();
     }
 
     async fn orphan(self: Arc<Self>, id: JobId, process: Process) {
         orphan::until_gone(process, self.config.group_probe).await;
-        self.lock().end(id, End::Lost, None);
+        self.lock().end(id, End::Lost, None, None);
         self.wake.notify_one();
     }
 
