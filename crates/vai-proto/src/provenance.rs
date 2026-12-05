@@ -190,13 +190,17 @@ impl Provenance {
     /// were added or removed, and the hashed ones whose hash differs. A
     /// variable stored in full on one side and hashed on the other (the
     /// allowlist changed) cannot be compared without hashing, so it is not
-    /// listed. Without `env`, nothing is known about the resubmission, so no
-    /// change is recorded.
-    pub(crate) fn resubmitted(&mut self, env: Option<&BTreeMap<String, EnvEntry>>) {
-        let Some(env) = env else {
+    /// listed. The checkout at submission is replaced by the resubmission's,
+    /// so the check at start compares against it. Without a resubmission's
+    /// provenance, nothing is known about it, so no change is recorded and the
+    /// checkout stays.
+    pub(crate) fn resubmitted(&mut self, resubmitted: Option<&Provenance>) {
+        let Some(resubmitted) = resubmitted else {
             self.resubmit_changed.clear();
             return;
         };
+        self.checkout_at_submission = resubmitted.checkout_at_submission.clone();
+        let env = &resubmitted.env;
         let changed = |name: &String| match (self.env.get(name), env.get(name)) {
             (Some(EnvEntry::Sha256(old)), Some(EnvEntry::Sha256(new))) => old != new,
             (Some(_), Some(_)) => false,

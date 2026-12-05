@@ -14,13 +14,15 @@ use tempfile::TempDir;
 /// stops the daemon and its jobs.
 struct Home {
     dir: TempDir,
+    /// A directory searched before `PATH`.
+    shim: Option<PathBuf>,
 }
 
 impl Home {
     fn new() -> Self {
         // Short, so the socket path fits in `sun_path`.
         let dir = tempfile::Builder::new().tempdir_in("/tmp").unwrap();
-        Self { dir }
+        Self { dir, shim: None }
     }
 
     fn state(&self) -> PathBuf {
@@ -35,6 +37,11 @@ impl Home {
             .env("VAI_CPUS", "4")
             .env_remove("VAI_SESSION")
             .stdin(Stdio::null());
+        if let Some(shim) = &self.shim {
+            let path = std::env::var_os("PATH").unwrap_or_default();
+            let paths = std::iter::once(shim.clone()).chain(std::env::split_paths(&path));
+            command.env("PATH", std::env::join_paths(paths).unwrap());
+        }
         command
     }
 
@@ -87,6 +94,16 @@ impl Home {
             .as_str()
             .unwrap()
             .to_owned()
+    }
+
+    /// Waits until job `id` is running with its process recorded: a job is
+    /// `running` for a moment before it is spawned (its checkout is checked
+    /// first), and a daemon killed in that gap loses it.
+    fn until_spawned(&self, id: impl std::fmt::Display) {
+        self.until(&format!("job {id} to be spawned"), || {
+            let record = self.json(&["show", &id.to_string()]);
+            record["state"] == "running" && record.get("process").is_some()
+        });
     }
 
     fn until(&self, what: &str, mut done: impl FnMut() -> bool) {
@@ -250,7 +267,7 @@ fn cancel_stops_a_running_job_and_a_queued_one() {
     let home = Home::new();
     home.submit(&["--cpus", "4", "--", "sleep", "30"]);
     home.submit(&["--cpus", "4", "--", "true"]);
-    home.until("job 1 to run", || home.state_of(1) == "running");
+    home.until_spawned(1);
 
     assert_eq!(home.ok(&["cancel", "1", "2"]), "1\n2\n");
     home.vai(&["wait", "1", "2"]);
@@ -264,7 +281,7 @@ fn a_paused_job_stays_paused_until_resumed() {
     let home = Home::new();
     let blocker = home.submit(&["--cpus", "4", "--", "sleep", "30"]);
     let held = home.submit(&["--cpus", "4", "--", "true"]);
-    home.until("the blocker to run", || home.state_of(blocker) == "running");
+    home.until_spawned(blocker);
 
     assert_eq!(home.ok(&["pause", "2"]), "2\n");
     assert_eq!(home.state_of(held), "paused");
@@ -280,7 +297,7 @@ fn a_paused_job_stays_paused_until_resumed() {
 
     let again = home.submit(&["--cpus", "4", "--", "sleep", "30"]);
     let other = home.submit(&["--cpus", "4", "--", "true"]);
-    home.until("the sleeper to run", || home.state_of(again) == "running");
+    home.until_spawned(again);
     home.ok(&["pause", &other.to_string()]);
     assert_eq!(
         home.ok(&["cancel", &other.to_string()]),
@@ -443,7 +460,7 @@ fn a_sweep_job_can_be_cancelled_by_its_target() {
         &["grid", "--max-running", "1"],
         "[\"sleep\", \"30\"]\n[\"sleep\", \"30\"]\n[\"sleep\", \"30\"]\n",
     );
-    home.until("the first job to run", || home.state_of(1) == "running");
+    home.until_spawned(1);
 
     assert_eq!(home.ok(&["cancel", "grid.2"]), "3\n");
 
@@ -488,7 +505,7 @@ fn a_sweep_keeps_its_cap_across_a_daemon_crash() {
         &["grid", "--max-running", "1"],
         "[\"sleep\", \"30\"]\n[\"echo\", \"one\"]\n[\"echo\", \"two\"]\n",
     );
-    home.until("the first job to run", || home.state_of(1) == "running");
+    home.until_spawned(1);
     let lock = std::fs::read_to_string(home.state().join("daemon.lock")).unwrap();
     let killed = Command::new("kill")
         .args(["-KILL", lock.trim()])
@@ -528,7 +545,7 @@ fn the_daemon_starts_on_demand_and_stops_on_request() {
     assert_eq!(mode & 0o777, 0o700, "the state directory is private");
 
     home.submit(&["--", "sleep", "30"]);
-    home.until("job 1 to run", || home.state_of(1) == "running");
+    home.until_spawned(1);
     assert_failure(
         &home.vai(&["daemon", "stop"]),
         1,
@@ -659,7 +676,7 @@ fn m0_jobs_share_a_budget_and_survive_a_daemon_crash() {
 fn restarting_the_daemon_keeps_its_running_jobs() {
     let home = Home::new();
     let id = home.submit(&["--", "sleep", "30"]);
-    home.until("the job to run", || home.state_of(id) == "running");
+    home.until_spawned(id);
 
     home.ok(&["daemon", "restart"]);
 
@@ -866,7 +883,7 @@ fn resubmitting_records_which_hashed_variables_changed() {
 fn stopping_the_daemon_with_a_signal_does_not_wait_for_its_jobs() {
     let home = Home::new();
     let id = home.submit(&["--", "sleep", "30"]);
-    home.until("the job to run", || home.state_of(id) == "running");
+    home.until_spawned(id);
     let lock = std::fs::read_to_string(home.state().join("daemon.lock")).unwrap();
     let pid = lock.trim();
 
@@ -890,7 +907,7 @@ fn clean_deletes_finished_jobs_and_never_reuses_their_ids() {
     let done = home.submit(&["--", "true"]);
     home.ok(&["wait", &done.to_string()]);
     let running = home.submit(&["--", "sleep", "30"]);
-    home.until("the job to run", || home.state_of(running) == "running");
+    home.until_spawned(running);
     let dir = |id: u64| home.state().join("jobs").join(id.to_string());
     assert!(dir(done).is_dir());
 
@@ -925,7 +942,7 @@ fn a_wait_for_a_job_that_is_cleaned_meanwhile_is_an_error() {
     let failed = home.submit(&["--", "false"]);
     home.vai(&["wait", &failed.to_string()]);
     let running = home.submit(&["--", "sleep", "30"]);
-    home.until("the job to run", || home.state_of(running) == "running");
+    home.until_spawned(running);
 
     let wait = home
         .command(&["wait", &failed.to_string(), &running.to_string()])
@@ -938,4 +955,216 @@ fn a_wait_for_a_job_that_is_cleaned_meanwhile_is_an_error() {
 
     let output = wait.wait_with_output().unwrap();
     assert_failure(&output, 1, "there is no job or sweep `1`");
+}
+
+// Checkout check at start
+
+/// Fills the whole budget with a job that runs until `release` exists, then
+/// queues `true` from `dir` behind it. Returns the queued job's id and the
+/// file that releases the first one.
+fn queue_behind_holder(home: &Home, dir: &std::path::Path) -> (String, PathBuf) {
+    let release = home.dir.path().join("release");
+    let wait = format!("while [ ! -e {} ]; do sleep 0.05; done", release.display());
+    home.submit(&["--cpus", "4", "--", "sh", "-c", &wait]);
+    let mut command = home.command(&["submit", "--json", "--cpus", "4", "--", "true"]);
+    command.current_dir(dir);
+    let output = command.output().unwrap();
+    assert!(output.status.success());
+    let id = serde_json::from_slice::<Value>(&output.stdout).unwrap()["id"].to_string();
+    assert_eq!(home.json(&["show", &id])["state"], "queued");
+    (id, release)
+}
+
+/// The record of a job queued from `dir` that ran after `change`.
+fn run_after(dir: &std::path::Path, change: impl FnOnce()) -> Value {
+    let home = Home::new();
+    let (id, release) = queue_behind_holder(&home, dir);
+    change();
+    std::fs::write(release, "").unwrap();
+    home.ok(&["wait", &id]);
+    home.json(&["show", &id])
+}
+
+#[test]
+fn a_commit_before_the_job_starts_is_flagged() {
+    let repo = repository();
+    let record = run_after(repo.path(), || {
+        std::fs::write(repo.path().join("tracked.txt"), "two\n").unwrap();
+        git(repo.path(), &["commit", "-q", "-am", "second"]);
+    });
+    assert_eq!(record["checkout_changed_before_start"], true);
+}
+
+#[test]
+fn an_edit_to_a_tracked_file_before_the_job_starts_is_flagged() {
+    let repo = repository();
+    let record = run_after(repo.path(), || {
+        std::fs::write(repo.path().join("tracked.txt"), "edited\n").unwrap();
+    });
+    assert_eq!(record["checkout_changed_before_start"], true);
+}
+
+#[test]
+fn an_unchanged_checkout_is_not_flagged_and_untracked_files_do_not_count() {
+    let repo = repository();
+    let record = run_after(repo.path(), || {});
+    assert_eq!(record["checkout_changed_before_start"], false);
+
+    let record = run_after(repo.path(), || {
+        std::fs::write(repo.path().join("input.dat"), "data").unwrap();
+    });
+    assert_eq!(record["checkout_changed_before_start"], false);
+}
+
+#[test]
+fn a_repository_that_is_gone_at_start_counts_as_changed() {
+    let repo = repository();
+    let record = run_after(repo.path(), || {
+        std::fs::remove_dir_all(repo.path().join(".git")).unwrap();
+    });
+    assert_eq!(record["checkout_changed_before_start"], true);
+}
+
+#[test]
+fn a_job_without_a_checkout_has_nothing_to_check() {
+    let dir = TempDir::new().unwrap();
+    let record = run_after(dir.path(), || {});
+    assert_eq!(record["state"], "succeeded");
+    assert_eq!(record.get("checkout_changed_before_start"), None);
+}
+
+#[test]
+fn a_job_cancelled_while_queued_is_never_checked() {
+    let repo = repository();
+    let home = Home::new();
+    let (id, release) = queue_behind_holder(&home, repo.path());
+    home.ok(&["cancel", &id]);
+    std::fs::write(release, "").unwrap();
+    let record = home.json(&["show", &id]);
+    assert_eq!(record["state"], "cancelled");
+    assert_eq!(record.get("checkout_changed_before_start"), None);
+}
+
+#[test]
+fn resubmitting_a_stale_job_records_the_new_checkout_to_compare_with() {
+    let repo = repository();
+    let home = Home::new();
+    let (id, release) = queue_behind_holder(&home, repo.path());
+    let first = head(repo.path());
+
+    let lock = std::fs::read_to_string(home.state().join("daemon.lock")).unwrap();
+    assert!(
+        Command::new("kill")
+            .args(["-KILL", lock.trim()])
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert_eq!(home.state_of(id.parse().unwrap()), "stale");
+
+    std::fs::write(repo.path().join("tracked.txt"), "two\n").unwrap();
+    git(repo.path(), &["commit", "-q", "-am", "second"]);
+    let second = head(repo.path());
+    assert_ne!(first, second);
+
+    let mut resubmit = home.command(&["resubmit", &id]);
+    resubmit.current_dir(repo.path());
+    assert!(resubmit.output().unwrap().status.success());
+    // The holder survived the crash as an orphan and still has the budget.
+    std::fs::write(release, "").unwrap();
+    home.ok(&["wait", &id]);
+    let record = home.json(&["show", &id]);
+    assert_eq!(
+        record["provenance"]["checkout_at_submission"]["commit"],
+        second
+    );
+    assert_eq!(record["checkout_changed_before_start"], false);
+}
+
+#[test]
+fn a_status_that_fails_at_start_counts_as_changed_even_when_dirty_before() {
+    let repo = repository();
+    std::fs::write(repo.path().join("tracked.txt"), "edited\n").unwrap();
+    let record = run_after(repo.path(), || {
+        std::fs::write(repo.path().join(".git/index"), "corrupt").unwrap();
+    });
+    assert_eq!(
+        record["provenance"]["checkout_at_submission"]["dirty"],
+        true
+    );
+    assert_eq!(record["checkout_changed_before_start"], true);
+}
+
+/// A home whose `git` hangs for 30 s while the file `hang` exists.
+fn home_with_hanging_git() -> (Home, PathBuf) {
+    use std::os::unix::fs::PermissionsExt;
+
+    let mut home = Home::new();
+    let real = Command::new("sh")
+        .args(["-c", "command -v git"])
+        .output()
+        .unwrap()
+        .stdout;
+    let real = String::from_utf8(real).unwrap().trim().to_owned();
+    let hang = home.dir.path().join("hang");
+    let bin = home.dir.path().join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    let script = format!(
+        "#!/bin/sh\nif [ -e {} ]; then sleep 30; fi\nexec {real} \"$@\"\n",
+        hang.display()
+    );
+    std::fs::write(bin.join("git"), script).unwrap();
+    std::fs::set_permissions(bin.join("git"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    home.shim = Some(bin);
+    (home, hang)
+}
+
+#[test]
+fn a_job_cancelled_while_its_checkout_is_read_is_not_spawned() {
+    let repo = repository();
+    let (home, hang) = home_with_hanging_git();
+    let (id, release) = queue_behind_holder(&home, repo.path());
+    std::fs::write(hang, "").unwrap();
+    std::fs::write(release, "").unwrap();
+    // Running, with git hanging: no process yet.
+    home.until("the job to start", || {
+        home.state_of(id.parse().unwrap()) == "running"
+    });
+    home.ok(&["cancel", &id]);
+    let record = home.json(&["show", &id]);
+    assert_eq!(record["state"], "cancelled");
+    assert_eq!(record.get("process"), None);
+    assert_eq!(record.get("checkout_changed_before_start"), None);
+
+    // Its CPUs are free again, and the daemon stops without waiting for git.
+    std::fs::remove_file(home.dir.path().join("hang")).unwrap();
+    let next = home.submit(&["--cpus", "4", "--", "true"]);
+    home.ok(&["wait", &next.to_string()]);
+}
+
+#[test]
+fn stopping_the_daemon_while_a_checkout_is_read_cancels_the_job() {
+    let repo = repository();
+    let (home, hang) = home_with_hanging_git();
+    let (id, release) = queue_behind_holder(&home, repo.path());
+    std::fs::write(&hang, "").unwrap();
+    std::fs::write(release, "").unwrap();
+    home.until("the job to start", || {
+        home.state_of(id.parse().unwrap()) == "running"
+    });
+
+    let lock = std::fs::read_to_string(home.state().join("daemon.lock")).unwrap();
+    assert!(
+        Command::new("kill")
+            .args(["-TERM", lock.trim()])
+            .status()
+            .unwrap()
+            .success()
+    );
+    home.until("the daemon to stop", || {
+        !home.vai(&["daemon", "status"]).status.success()
+    });
+    std::fs::remove_file(hang).unwrap();
+    // The next client starts a new daemon, which reads the record back.
+    assert_eq!(home.state_of(id.parse().unwrap()), "cancelled");
 }
