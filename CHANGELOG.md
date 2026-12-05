@@ -7,6 +7,58 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.3.0](https://github.com/binado/vai/compare/v0.2.0...v0.3.0) - 2026-12-05
+
+### Added
+
+- [**breaking**] remove vai pause and vai resume ([#75](https://github.com/binado/vai/pull/75))
+- submit sweeps with vai submit --sweep ([#71](https://github.com/binado/vai/pull/71))
+- record provenance at submission ([#69](https://github.com/binado/vai/pull/69))
+- add vai clean to delete finished jobs' directories ([#68](https://github.com/binado/vai/pull/68))
+- *(daemon)* cap a sweep's running jobs in the scheduler ([#65](https://github.com/binado/vai/pull/65))
+- add vai mcp, an MCP server over stdio ([#70](https://github.com/binado/vai/pull/70))
+- *(daemon)* record peak memory and CPU time when a job ends ([#67](https://github.com/binado/vai/pull/67))
+- *(daemon)* set thread and VAI_ variables when a job starts ([#64](https://github.com/binado/vai/pull/64))
+- add vai pause and vai resume ([#66](https://github.com/binado/vai/pull/66))
+- build the M0 daemon (submit, ps, show, logs, wait, cancel, resubmit, daemon) ([#61](https://github.com/binado/vai/pull/61))
+- [**breaking**] scaffold the daemon design (vai run, vai-proto, vai-daemon) ([#60](https://github.com/binado/vai/pull/60))
+- [**breaking**] inline lists and %{file:...} patterns with an optional file ([#50](https://github.com/binado/vai/pull/50))
+- *(template)* [**breaking**] replace the k:/v: prefixes with a |key modifier ([#49](https://github.com/binado/vai/pull/49))
+- *(load)* [**breaking**] infer the format from content and drop --format ([#48](https://github.com/binado/vai/pull/48))
+- *(exec)* [**breaking**] terminate running commands' process groups on interrupt ([#46](https://github.com/binado/vai/pull/46))
+- color error, warning, failure and help output ([#45](https://github.com/binado/vai/pull/45))
+- *(exec)* [**breaking**] stream --jobs output with labels and make logs opt-in ([#44](https://github.com/binado/vai/pull/44))
+- *(lookup)* [**breaking**] say what a non-scalar match found and suggest a fix ([#43](https://github.com/binado/vai/pull/43))
+- [**breaking**] match placeholder patterns with globset over /-separated paths ([#41](https://github.com/binado/vai/pull/41))
+- *(template)* [**breaking**] render matched keys and array indices ([#37](https://github.com/binado/vai/pull/37))
+- *(cli)* add JSON argv output ([#36](https://github.com/binado/vai/pull/36))
+- [**breaking**] write --jobs logs to the state dir, add --log-dir ([#34](https://github.com/binado/vai/pull/34))
+- *(exec)* run commands in parallel with --jobs ([#31](https://github.com/binado/vai/pull/31))
+- *(exec)* echo commands and add --keep-going ([#30](https://github.com/binado/vai/pull/30))
+- [**breaking**] expand a parameter file through an argv template ([#27](https://github.com/binado/vai/pull/27))
+
+### Fixed
+
+- *(pattern)* intern patterns by parsed segments ([#40](https://github.com/binado/vai/pull/40))
+
+### Other
+
+- [**breaking**] make proto requests plain data ([#77](https://github.com/binado/vai/pull/77))
+- [**breaking**] drop the sweep cap and the sweep files ([#76](https://github.com/binado/vai/pull/76))
+- [**breaking**] drop environment hashing from provenance ([#74](https://github.com/binado/vai/pull/74))
+- [**breaking**] make vai a JSON Lines command runner ([#59](https://github.com/binado/vai/pull/59))
+- update changelogs and exclude agent files from packages ([#58](https://github.com/binado/vai/pull/58))
+- *(cli)* [**breaking**] make -j output uniform and grouped like parallel ([#57](https://github.com/binado/vai/pull/57))
+- split AGENTS.md into root conventions and per-crate guides ([#56](https://github.com/binado/vai/pull/56))
+- *(cli)* [**breaking**] drop --exec; -j runs the commands ([#55](https://github.com/binado/vai/pull/55))
+- *(template)* [**breaking**] replace expand with an Expander builder ([#54](https://github.com/binado/vai/pull/54))
+- [**breaking**] split vai into vai-template, vai-exec and the vai CLI ([#53](https://github.com/binado/vai/pull/53))
+- *(exec)* use jiff for the log directory timestamp ([#52](https://github.com/binado/vai/pull/52))
+- simplify expand rows, Cmd storage, and print modes ([#42](https://github.com/binado/vai/pull/42))
+- [**breaking**] make cli and exec private to the binary ([#35](https://github.com/binado/vai/pull/35))
+- show array expansion in README ([#29](https://github.com/binado/vai/pull/29))
+- *(spec)* derive Deserialize for Scalar and drop Array wrapper ([#24](https://github.com/binado/vai/pull/24))
+
 vai 0.3.0 is a command runner only. The template expander that the unreleased
 development versions carried moved to its own project,
 [axes](https://github.com/binado/axes) (binary `axes`, library `axes-template`).
