@@ -568,3 +568,28 @@ async fn a_submission_that_cannot_be_stored_is_refused_and_never_runs() {
     let _dir = daemon.shut_down().await;
     assert!(!marker.exists(), "the refused job never started");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_job_whose_record_cannot_be_written_before_it_starts_fails_without_running() {
+    let daemon = start(1).await;
+    let blocker = daemon.submit(1, &["sleep", "30"]).await;
+    daemon.until_state(blocker, JobState::Running).await;
+    let marker = daemon.dir.path().join("started");
+    let victim = daemon.submit(1, &["touch", marker.to_str().unwrap()]).await;
+    // A directory where `meta.json` goes: it cannot be replaced by a file.
+    let meta = daemon.paths.meta(victim);
+    std::fs::remove_file(&meta).unwrap();
+    std::fs::create_dir(&meta).unwrap();
+
+    daemon
+        .request(Request::Cancel(Cancel::new(vec![Target::Job(blocker)])))
+        .await;
+    let (jobs, _) = daemon.wait(&[victim], None).await;
+
+    assert_eq!(jobs[0].state(), JobState::Failed);
+    let stderr = Logs::new(Target::Job(victim)).with_stream(LogStream::Stderr);
+    let (text, _) = daemon.logs(stderr).await;
+    assert!(text.starts_with("vai: failed to start:"), "{text}");
+    let _dir = daemon.shut_down().await;
+    assert!(!marker.exists(), "the job never started");
+}

@@ -44,7 +44,7 @@ server. Unix only. `#![forbid(unsafe_code)]`: platform calls go through `nix`,
   sits in a `std::sync::Mutex`, locked once per request or scheduling pass and never
   across an `.await`. A `Notify` wakes the scheduler; each spawned job gets a task
   that waits for its child, each orphan one that waits for its group; a panic in one
-  ends its job as failed (`spawn_job_task`). A cancelled job keeps its CPUs until its whole group is gone, and a
+  ends its job as failed (`spawn_job_task`). A job's record is written as running before its process is spawned, then again with the process; a failed first write ends the job as failed without spawning it. A cancelled job keeps its CPUs until its whole group is gone, and a
   shutdown stops scheduling before it cancels. SIGTERM and SIGINT stop the daemon
   and leave jobs running; `signal_stop` does the same to a daemon of any protocol.
 
