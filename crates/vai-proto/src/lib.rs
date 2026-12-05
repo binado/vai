@@ -15,7 +15,6 @@ mod provenance;
 mod record;
 mod request;
 mod response;
-mod sweep;
 mod target;
 mod threads;
 
@@ -30,6 +29,5 @@ pub use request::{
     SubmitSweep, Wait,
 };
 pub use response::{RequestError, Response};
-pub use sweep::SweepRecord;
 pub use target::{SweepJob, SweepName, Target};
 pub use threads::Threads;

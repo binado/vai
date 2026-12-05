@@ -19,26 +19,8 @@ pub struct State {
     next_id: JobId,
     jobs: BTreeMap<JobId, Job>,
     queued: BTreeSet<JobId>,
-    sweeps: BTreeMap<SweepName, Sweep>,
-}
-
-/// A sweep's cap and members. Its jobs are indexed from 0.
-#[derive(Debug)]
-struct Sweep {
-    max_running: NonZeroU32,
-    /// Jobs that hold a reservation, orphaned ones included.
-    running: u32,
-    jobs: BTreeMap<usize, JobId>,
-}
-
-impl Sweep {
-    fn new(max_running: NonZeroU32) -> Self {
-        Self {
-            max_running,
-            running: 0,
-            jobs: BTreeMap::new(),
-        }
-    }
+    /// Each sweep's jobs by index, from 0.
+    sweeps: BTreeMap<SweepName, BTreeMap<usize, JobId>>,
 }
 
 /// One job: its record, and the environment it runs with while the daemon
@@ -194,14 +176,9 @@ impl State {
     /// keep their reservation; other running jobs become `Lost`. Queued and
     /// jobs become `Stale`, since their environment is gone.
     ///
-    /// `sweeps` holds the `max_running` of each sweep, as stored. A job whose
-    /// sweep is not listed is not capped. Orphaned sweep jobs count toward
-    /// their sweep's cap.
-    ///
     /// Returns the state and the ids of the jobs whose record changed.
     pub fn restore(
         capacity: NonZeroU32,
-        sweeps: impl IntoIterator<Item = (SweepName, NonZeroU32)>,
         records: impl IntoIterator<Item = JobRecord>,
         next_id: JobId,
         now_ms: u64,
@@ -209,9 +186,6 @@ impl State {
     ) -> (Self, Vec<JobId>) {
         let mut state = Self::new(capacity);
         state.next_id = next_id;
-        for (name, max_running) in sweeps {
-            state.sweeps.insert(name, Sweep::new(max_running));
-        }
         let mut changed = Vec::new();
         for mut record in records {
             let id = record.id();
@@ -239,14 +213,11 @@ impl State {
         for job in state.jobs.values() {
             let record = job.record();
             if let (Some(name), Some(index)) = (record.sweep(), record.index()) {
-                let sweep = state
+                state
                     .sweeps
                     .entry(name.clone())
-                    .or_insert_with(|| Sweep::new(NonZeroU32::MAX));
-                sweep.jobs.insert(index, record.id());
-                if record.state().holds_reservation() {
-                    sweep.running += 1;
-                }
+                    .or_default()
+                    .insert(index, record.id());
             }
         }
         state.reserved = state
@@ -293,8 +264,7 @@ impl State {
     }
 
     /// Queues the jobs `submits` as the sweep `name`, in order: the job at
-    /// position `i` has index `i`. At most `max_running` of them hold a
-    /// reservation at once. Nothing is queued when it fails.
+    /// position `i` has index `i`. Nothing is queued when it fails.
     ///
     /// # Errors
     ///
@@ -305,7 +275,6 @@ impl State {
     pub fn submit_sweep(
         &mut self,
         name: &SweepName,
-        max_running: NonZeroU32,
         submits: &[Submit],
         now_ms: u64,
     ) -> Result<Vec<JobId>, StateError> {
@@ -324,7 +293,7 @@ impl State {
             ids.push(next);
             next = next.next().ok_or(StateError::IdsExhausted)?;
         }
-        let mut sweep = Sweep::new(max_running);
+        let mut sweep = BTreeMap::new();
         for (index, (submit, id)) in submits.iter().zip(&ids).enumerate() {
             let record =
                 JobRecord::queued(*id, submit, now_ms).in_sweep(SweepJob::new(name.clone(), index));
@@ -336,7 +305,7 @@ impl State {
                 },
             );
             self.queued.insert(*id);
-            sweep.jobs.insert(index, *id);
+            sweep.insert(index, *id);
         }
         self.next_id = next;
         self.sweeps.insert(name.clone(), sweep);
@@ -378,12 +347,12 @@ impl State {
             Target::SweepJob(job) => self
                 .sweeps
                 .get(job.sweep())
-                .and_then(|sweep| sweep.jobs.get(&job.index()))
+                .and_then(|sweep| sweep.get(&job.index()))
                 .map(|id| vec![*id]),
             Target::Sweep(name) => self
                 .sweeps
                 .get(name)
-                .map(|sweep| sweep.jobs.values().copied().collect()),
+                .map(|sweep| sweep.values().copied().collect()),
         };
         found.ok_or_else(|| StateError::UnknownTarget(target.clone()))
     }
@@ -438,13 +407,6 @@ impl State {
             .end_with_usage(end.into(), now_ms, exit, rusage)?;
         job.env = None;
         self.reserved -= job.cpus().get();
-        if let Some(sweep) = job
-            .record
-            .sweep()
-            .and_then(|name| self.sweeps.get_mut(name))
-        {
-            sweep.running -= 1;
-        }
         Ok(())
     }
 
@@ -518,13 +480,13 @@ impl State {
     }
 
     /// Forgets the final jobs `ids`. Their ids are not reused. A sweep that
-    /// loses its last job is forgotten too, and its name returned.
+    /// loses its last job is forgotten too, so its name can be submitted again.
     ///
     /// # Errors
     ///
     /// [`StateError::UnknownJob`], or [`StateError::NotFinal`] for the first
     /// job that is not final; nothing is forgotten then.
-    pub fn forget(&mut self, ids: &[JobId]) -> Result<Vec<SweepName>, StateError> {
+    pub fn forget(&mut self, ids: &[JobId]) -> Result<(), StateError> {
         for id in ids {
             let job = self.jobs.get(id).ok_or(StateError::UnknownJob(*id))?;
             if !job.state().is_final() {
@@ -534,7 +496,6 @@ impl State {
                 });
             }
         }
-        let mut gone = Vec::new();
         for id in ids {
             let Some(job) = self.jobs.remove(id) else {
                 continue;
@@ -542,14 +503,13 @@ impl State {
             if let (Some(name), Some(index)) = (job.record.sweep(), job.record.index())
                 && let Some(sweep) = self.sweeps.get_mut(name)
             {
-                sweep.jobs.remove(&index);
-                if sweep.jobs.is_empty() {
+                sweep.remove(&index);
+                if sweep.is_empty() {
                     self.sweeps.remove(name);
-                    gone.push(name.clone());
                 }
             }
         }
-        Ok(gone)
+        Ok(())
     }
 
     /// Forgets the queued job `id`, which was just submitted and could not be
@@ -565,8 +525,8 @@ impl State {
         if let (Some(name), Some(index)) = (job.record.sweep(), job.record.index())
             && let Some(sweep) = self.sweeps.get_mut(name)
         {
-            sweep.jobs.remove(&index);
-            if sweep.jobs.is_empty() {
+            sweep.remove(&index);
+            if sweep.is_empty() {
                 self.sweeps.remove(name);
             }
         }
@@ -584,22 +544,11 @@ impl State {
         Ok(())
     }
 
-    /// The queued jobs in submit order, with the CPUs each needs and the
-    /// sweep it belongs to.
-    pub(crate) fn queued(
-        &self,
-    ) -> impl Iterator<Item = (JobId, NonZeroU32, Option<&SweepName>)> + '_ {
-        self.queued.iter().map(|id| {
-            let record = self.jobs[id].record();
-            (*id, record.cpus(), record.sweep())
-        })
-    }
-
-    /// How many more jobs of `sweep` may hold a reservation.
-    pub(crate) fn sweep_slots(&self, sweep: &SweepName) -> u32 {
-        self.sweeps.get(sweep).map_or(u32::MAX, |sweep| {
-            sweep.max_running.get().saturating_sub(sweep.running)
-        })
+    /// The queued jobs in submit order, with the CPUs each needs.
+    pub(crate) fn queued(&self) -> impl Iterator<Item = (JobId, NonZeroU32)> + '_ {
+        self.queued
+            .iter()
+            .map(|id| (*id, self.jobs[id].record().cpus()))
     }
 
     /// Starts a queued job and reserves its CPUs. The scheduler only passes
@@ -609,13 +558,6 @@ impl State {
         assert!(self.queued.remove(&id), "scheduled jobs are queued");
         job.record.mark_running().expect("queued jobs can start");
         self.reserved += job.cpus().get();
-        if let Some(sweep) = job
-            .record
-            .sweep()
-            .and_then(|name| self.sweeps.get_mut(name))
-        {
-            sweep.running += 1;
-        }
         assert!(self.reserved <= self.capacity.get(), "scheduled jobs fit");
     }
 }

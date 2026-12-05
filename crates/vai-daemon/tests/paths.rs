@@ -60,8 +60,4 @@ fn files_live_under_the_root() {
         paths.stderr(JobId::new(42)),
         Path::new("/s/jobs/42/stderr.log")
     );
-    assert_eq!(
-        paths.sweep(&"grid".parse().unwrap()),
-        Path::new("/s/sweeps/grid.json")
-    );
 }

@@ -7,8 +7,8 @@ use serde_json::json;
 use vai_proto::{
     Argv, Cancel, Clean, Exit, GitRecord, Handshake, JobId, JobRecord, JobState, LogRange,
     LogStream, Logs, ParseError, Process, Provenance, Request, RequestError, Response, Resubmit,
-    Rusage, Show, Shutdown, Status, Submit, SubmitSweep, SweepJob, SweepName, SweepRecord, Target,
-    Threads, Wait,
+    Rusage, Show, Shutdown, Status, Submit, SubmitSweep, SweepJob, SweepName, Target, Threads,
+    Wait,
 };
 
 fn argv(words: &[&str]) -> Argv {
@@ -206,7 +206,6 @@ fn a_sweep_submit_round_trips_and_makes_one_submit_per_argv() {
             PathBuf::from("/work"),
         )
         .unwrap()
-        .with_max_running(NonZeroU32::new(2).unwrap())
         .with_cpus(NonZeroU32::new(3).unwrap())
         .with_label("fit")
         .with_session("s1"),
@@ -216,7 +215,6 @@ fn a_sweep_submit_round_trips_and_makes_one_submit_per_argv() {
 
     assert_eq!(value["type"], "submit_sweep");
     assert_eq!(value["name"], "grid");
-    assert_eq!(value["max_running"], 2);
     assert_eq!(value["argvs"], json!([["a"], ["b", "c"]]));
     let Request::SubmitSweep(sweep) = request else {
         unreachable!()
@@ -230,13 +228,6 @@ fn a_sweep_submit_round_trips_and_makes_one_submit_per_argv() {
 }
 
 #[test]
-fn a_sweep_submit_is_uncapped_by_default() {
-    let name: SweepName = "grid".parse().unwrap();
-    let sweep = SubmitSweep::new(name, vec![argv(&["a"])], PathBuf::from("/")).unwrap();
-    assert_eq!(sweep.max_running(), NonZeroU32::MAX);
-}
-
-#[test]
 fn an_empty_sweep_or_a_bad_name_is_rejected_when_read() {
     let name: SweepName = "grid".parse().unwrap();
     assert_eq!(
@@ -244,7 +235,7 @@ fn an_empty_sweep_or_a_bad_name_is_rejected_when_read() {
         Err(ParseError::EmptySweep)
     );
     let base = json!({
-        "type": "submit_sweep", "name": "grid", "max_running": 1, "argvs": [["a"]],
+        "type": "submit_sweep", "name": "grid", "argvs": [["a"]],
         "cwd": "/", "env": {}, "cpus": 1, "threads": "auto",
         "label": null, "session": null,
     });
@@ -254,42 +245,12 @@ fn an_empty_sweep_or_a_bad_name_is_rejected_when_read() {
         ("argvs", json!([[]])),
         ("name", json!("123")),
         ("name", json!("a/b")),
-        ("max_running", json!(0)),
     ] {
         let mut bad = base.clone();
         bad[field] = value.clone();
         assert!(
             serde_json::from_value::<Request>(bad).is_err(),
             "{field}: {value}"
-        );
-    }
-}
-
-#[test]
-fn a_sweep_record_round_trips_and_needs_jobs() {
-    let record = SweepRecord::new(
-        "grid".parse().unwrap(),
-        NonZeroU32::new(2).unwrap(),
-        vec![JobId::new(4), JobId::new(5)],
-    )
-    .unwrap();
-    let text = serde_json::to_string(&record).unwrap();
-    assert_eq!(serde_json::from_str::<SweepRecord>(&text).unwrap(), record);
-    assert_eq!(record.jobs(), [JobId::new(4), JobId::new(5)]);
-
-    assert_eq!(
-        SweepRecord::new("grid".parse().unwrap(), NonZeroU32::MIN, Vec::new()),
-        Err(ParseError::EmptySweep)
-    );
-    for bad in [
-        json!({"name": "grid", "max_running": 1, "jobs": []}),
-        json!({"name": "1", "max_running": 1, "jobs": [1]}),
-        json!({"name": "grid", "max_running": 0, "jobs": [1]}),
-        json!({"name": "grid", "max_running": 1, "jobs": [0]}),
-    ] {
-        assert!(
-            serde_json::from_value::<SweepRecord>(bad.clone()).is_err(),
-            "{bad}"
         );
     }
 }

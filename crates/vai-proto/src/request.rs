@@ -153,7 +153,6 @@ impl Submit {
 #[serde(try_from = "RawSubmitSweep")]
 pub struct SubmitSweep {
     name: SweepName,
-    max_running: NonZeroU32,
     argvs: Vec<Argv>,
     cwd: PathBuf,
     env: BTreeMap<String, String>,
@@ -168,7 +167,6 @@ pub struct SubmitSweep {
 #[derive(Deserialize)]
 struct RawSubmitSweep {
     name: SweepName,
-    max_running: NonZeroU32,
     argvs: Vec<Argv>,
     cwd: PathBuf,
     env: BTreeMap<String, String>,
@@ -189,7 +187,6 @@ impl TryFrom<RawSubmitSweep> for SubmitSweep {
         }
         Ok(Self {
             name: raw.name,
-            max_running: raw.max_running,
             argvs: raw.argvs,
             cwd: raw.cwd,
             env: raw.env,
@@ -204,7 +201,7 @@ impl TryFrom<RawSubmitSweep> for SubmitSweep {
 
 impl SubmitSweep {
     /// The sweep `name` running `argvs` in `cwd`, in order, with an empty
-    /// environment, one CPU per job, [`Threads::Auto`] and no cap.
+    /// environment, one CPU per job, [`Threads::Auto`].
     ///
     /// # Errors
     ///
@@ -212,7 +209,6 @@ impl SubmitSweep {
     pub fn new(name: SweepName, argvs: Vec<Argv>, cwd: PathBuf) -> Result<Self, ParseError> {
         RawSubmitSweep {
             name,
-            max_running: NonZeroU32::MAX,
             argvs,
             cwd,
             env: BTreeMap::new(),
@@ -223,13 +219,6 @@ impl SubmitSweep {
             provenance: None,
         }
         .try_into()
-    }
-
-    /// At most this many jobs of the sweep run at once.
-    #[must_use]
-    pub fn with_max_running(mut self, max_running: NonZeroU32) -> Self {
-        self.max_running = max_running;
-        self
     }
 
     /// The full environment every job runs with.
@@ -277,11 +266,6 @@ impl SubmitSweep {
     /// The sweep's name.
     pub fn name(&self) -> &SweepName {
         &self.name
-    }
-
-    /// The cap on running jobs of the sweep.
-    pub fn max_running(&self) -> NonZeroU32 {
-        self.max_running
     }
 
     /// The commands, in index order. Never empty.

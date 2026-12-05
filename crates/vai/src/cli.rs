@@ -189,10 +189,6 @@ pub mod jobs {
         #[arg(long, value_name = "NAME")]
         pub sweep: Option<SweepName>,
 
-        /// Run at most N jobs of the sweep at once.
-        #[arg(long, value_name = "N", conflicts_with = "argv")]
-        pub max_running: Option<NonZeroUsize>,
-
         /// The command, after `--`.
         #[arg(
             last = true,

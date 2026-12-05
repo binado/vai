@@ -13,31 +13,27 @@ and `wait4` (reaping a job's leader with its rusage; `nix` does not expose `wait
   `submit` refuses a job larger than the whole budget (`StateError::TooLarge`);
   `finish(id, End, exit, now)` releases the reservation of a `Running` or `Orphaned`
   job. `cancel` cancels a job that has not started, or returns
-  `Cancellation::Signal` for one that holds CPUs. `restore(capacity, sweeps, records,
+  `Cancellation::Signal` for one that holds CPUs. `restore(capacity, records,
   next_id, now, alive)` rebuilds the state after a restart (running → orphaned or
   lost, queued → stale) and returns the ids whose record changed;
   `check_resubmit` and `resubmit` queue a stale job again, and `withdraw` forgets a job
-  that was just submitted and could not be stored. `submit_sweep(name, max_running,
-  submits, now)` queues a sweep's jobs together (indexed from 0, all or nothing; a
-  name is never reused); `State` keeps per sweep its `max_running`, its jobs by index
-  and how many hold a reservation (orphans included), and `resolve` answers sweep
-  targets. `restore` takes each sweep's stored `max_running` (a sweep not listed is
-  uncapped) and rebuilds the counts. `finished(older_than_ms, now)` lists the final
+  that was just submitted and could not be stored. `submit_sweep(name, submits, now)` queues a sweep's jobs together (indexed from 0, all or nothing; a
+  name is taken while any of its jobs exists); `State` keeps per sweep only its jobs by index, for `resolve` and name uniqueness, and `restore` rebuilds
+  sweeps from the `sweep` and `index` of the records. `finished(older_than_ms, now)` lists the final
   jobs (by end time) and `forget` drops final ones, and a sweep left without jobs,
   refusing the whole set when one is not final (`StateError::NotFinal`). Only `restore` can leave the reserved
   CPUs above a shrunk capacity; `start` asserts that scheduling never does.
 - **`schedule`** — `schedule(&mut State) -> Vec<Start>`: FIFO with backfill over the
-  queued jobs; a job whose sweep is at `max_running` is skipped, not blocking. It decides with a local free-CPU count, then calls the crate-private
+  queued jobs. It decides with a local free-CPU count, then calls the crate-private
   `State::start` for each job it picked.
 - **`environment`** — `job_env(&JobRecord)`: the variables vai sets for a job (thread variables per `threads`, `CUDA_VISIBLE_DEVICES`, `VAI_JOB_ID`); pure. The server computes them at spawn, `process::spawn` applies them over the submitted environment, and they are recorded in the job's `env_set` with the process. It also sets `VAI_SWEEP` and `VAI_SWEEP_INDEX` for a sweep job.
 - **`paths`** — `Paths`: `$XDG_STATE_HOME/vai` (absolute only) or
   `~/.local/state/vai`, and the files under it (`vai.sock`, `daemon.lock`,
-  `daemon.log`, `next_id`, `jobs/<id>/{meta.json,stdout.log,stderr.log}`,
-  `sweeps/<name>.json`). `from_vars` is pure; `from_env` reads the process
+  `daemon.log`, `next_id`, `jobs/<id>/{meta.json,stdout.log,stderr.log}`). `from_vars` is pure; `from_env` reads the process
   environment.
-- **`store`** — `Store`: creates the directories (0700), writes `meta.json`, `sweeps/<name>.json` and
-  `next_id` atomically (`.partial`, fsync, rename), `scan`s records and sweeps back (skipping
-  and reporting bad ones), `remove`s a job's directory (record first) and `remove_sweep`s a sweep file (`clean` does so, under the lock, for a sweep that lost its last job), and opens the logs for appending.
+- **`store`** — `Store`: creates the directories (0700), writes `meta.json` and
+  `next_id` atomically (`.partial`, fsync, rename), `scan`s records back (skipping
+  and reporting bad ones), `remove`s a job's directory (record first) and opens the logs for appending.
 - **`process`** (private) — spawns a job (a `std` child, reaped by `reap` on a blocking thread with `wait4`) in its own process group with output on its
   log files; `alive`, `group_exists`, `terminate` (SIGTERM, then SIGKILL after the grace),
   and `until_group_gone`, which probes a group on an interval: every 5 seconds for an orphan,
@@ -50,7 +46,7 @@ and `wait4` (reaping a job's leader with its rusage; `nix` does not expose `wait
   sits in a `std::sync::Mutex`, locked once per request or scheduling pass and never
   across an `.await`. A `Notify` wakes the scheduler; each spawned job gets a task
   that waits for its child, each orphan one that probes its group; a panic in one
-  ends its job as failed (`spawn_job_task`). `SubmitSweep` writes `next_id`, every job's record, then the sweep file (jobs first: a crash between leaves jobs naming a sweep with no file, which restore runs uncapped, whereas a sweep file ahead of its jobs would reserve the name for nothing), and withdraws the whole sweep (state and files) if any write fails; `run` restores with the scanned sweeps' caps. A job's record is written as running before its process is spawned, then again with the process; a failed first write ends the job as failed without spawning it. A cancelled job keeps its CPUs until its whole group is gone, and a
+  ends its job as failed (`spawn_job_task`). `SubmitSweep` writes `next_id` and every job's record, and withdraws the whole sweep (state and files) if any write fails. A job's record is written as running before its process is spawned, then again with the process; a failed first write ends the job as failed without spawning it. A cancelled job keeps its CPUs until its whole group is gone, and a
   shutdown stops scheduling before it cancels. SIGTERM and SIGINT stop the daemon
   and leave jobs running; `signal_stop` does the same to a daemon of any protocol.
 

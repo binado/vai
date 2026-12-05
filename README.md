@@ -65,7 +65,7 @@ Since vai's own standard input carries the command list, the commands' standard 
 
 ```text
 vai submit [--cpus N] [--threads auto|N|off] [--label L] [--session ID] [--json] -- ARGV…
-vai submit --sweep NAME [--max-running N] [--cpus N] … < jobs.jsonl
+vai submit --sweep NAME [--cpus N] … < jobs.jsonl
 vai ps [TARGET] [--all | --session ID] [--json]
 vai show TARGET
 vai logs TARGET [--tail N] [--follow] [--stderr]
@@ -113,14 +113,13 @@ Errors, such as an unknown id or a job larger than the budget, exit 1; usage err
 
 ### Sweeps
 
-`vai submit --sweep NAME [--max-running N] < jobs.jsonl` queues many jobs at once under one name, the local equivalent of a job array. Standard input is the same JSON Lines as `vai run`: one argv array per line, blank lines skipped, every line checked before anything is queued, so a bad line anywhere (named in the error) submits nothing. Empty input is refused, since a sweep needs a job. Each line is a job of its own, with its own argv; `--cpus`, `--threads`, `--label` and `--session` apply to all of them, and the environment and directory are captured once.
+`vai submit --sweep NAME < jobs.jsonl` queues many jobs at once under one name, the local equivalent of a job array. Standard input is the same JSON Lines as `vai run`: one argv array per line, blank lines skipped, every line checked before anything is queued, so a bad line anywhere (named in the error) submits nothing. Empty input is refused, since a sweep needs a job. Each line is a job of its own, with its own argv; `--cpus`, `--threads`, `--label` and `--session` apply to all of them, and the environment and directory are captured once.
 
 - Job `i` (counting from 0, in input order) is the target `NAME.i`; `NAME` is the whole sweep. `ps`, `wait`, `cancel`, `pause`, `resume`, `resubmit`, `show` and `logs` accept them like job ids (`show` and `logs` need one job). `NAME` uses letters, digits, `-` and `_`, and is not only digits.
-- `--max-running N` caps how many jobs of the sweep run at once, on top of the shared CPU budget; without it the sweep is uncapped. Jobs of other sweeps and single jobs backfill past a sweep that is at its cap.
-- A sweep name is never reused, even when every job has ended; a duplicate is refused. The sweep is stored as `sweeps/<name>.json` (its name, cap and job ids in order), after its jobs' `meta.json`. If the daemon dies between the two, the jobs are still valid but run without the cap.
+- A sweep name is taken while any of its jobs exists, even when every job has ended; a duplicate is refused. `vai clean` removing the last job frees the name. A sweep has no file of its own: after a restart it is rebuilt from the `sweep` and `index` of its jobs' records.
 - Sweep jobs also get `VAI_SWEEP` (the name) and `VAI_SWEEP_INDEX` (the index), and their records have `sweep` and `index`. `vai ps` shows the target (`grid.3`) in the `SWEEP` column.
 - `vai submit --sweep` prints the ids one per line, in index order, or `{"sweep": NAME, "ids": [...]}` with `--json`.
-- After a daemon restart the queued jobs of a sweep are `stale` like any queued job; `vai resubmit NAME` queues them again when every job of the sweep is stale (otherwise name the stale jobs, such as `NAME.1`), and the cap still holds, orphaned jobs of the sweep included.
+- After a daemon restart the queued jobs of a sweep are `stale` like any queued job; `vai resubmit NAME` queues them again when every job of the sweep is stale (otherwise name the stale jobs, such as `NAME.1`).
 
 Not implemented yet: GPUs. The daemon runs on Unix only.
 
