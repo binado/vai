@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use tempfile::TempDir;
 
 /// A state directory, and the daemon a client starts in it. Dropping it
@@ -471,6 +471,198 @@ fn restarting_the_daemon_keeps_its_running_jobs() {
     home.until("the orphan to be cancelled", || {
         home.state_of(id) == "cancelled"
     });
+}
+
+// Provenance
+
+fn git(dir: &std::path::Path, arguments: &[&str]) {
+    let status = Command::new("git")
+        .args([
+            "-c",
+            "user.name=test",
+            "-c",
+            "user.email=test@example.com",
+            "-c",
+            "commit.gpgsign=false",
+        ])
+        .args(arguments)
+        .current_dir(dir)
+        .status()
+        .unwrap();
+    assert!(status.success(), "git {arguments:?}");
+}
+
+/// A repository with one commit of `tracked.txt`.
+fn repository() -> TempDir {
+    let dir = TempDir::new().unwrap();
+    git(dir.path(), &["init", "-q"]);
+    std::fs::write(dir.path().join("tracked.txt"), "one\n").unwrap();
+    git(dir.path(), &["add", "tracked.txt"]);
+    git(dir.path(), &["commit", "-q", "-m", "first"]);
+    dir
+}
+
+fn head(dir: &std::path::Path) -> String {
+    let output = Command::new("git")
+        .args(["rev-parse", "HEAD"])
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    String::from_utf8(output.stdout).unwrap().trim().to_owned()
+}
+
+/// Submits `true` from `dir` and returns its record.
+fn submit_from(home: &Home, dir: &std::path::Path, env: &[(&str, &str)]) -> Value {
+    let mut command = home.command(&["submit", "--json", "--", "true"]);
+    command.current_dir(dir).envs(env.iter().copied());
+    let output = command.output().unwrap();
+    assert!(output.status.success());
+    let id = serde_json::from_slice::<Value>(&output.stdout).unwrap()["id"].to_string();
+    home.json(&["show", &id])
+}
+
+#[test]
+fn a_job_submitted_from_a_clean_checkout_records_its_commit() {
+    let home = Home::new();
+    let repo = repository();
+    let record = submit_from(&home, repo.path(), &[]);
+    let checkout = &record["provenance"]["checkout_at_submission"];
+    assert_eq!(checkout["commit"], head(repo.path()));
+    assert_eq!(checkout["dirty"], false);
+    assert_eq!(checkout.get("diff"), None);
+}
+
+#[test]
+fn git_environment_variables_do_not_redirect_the_checkout() {
+    let home = Home::new();
+    let repo = repository();
+    let elsewhere = TempDir::new().unwrap();
+    let record = submit_from(
+        &home,
+        repo.path(),
+        &[("GIT_DIR", elsewhere.path().to_str().unwrap())],
+    );
+    assert_eq!(
+        record["provenance"]["checkout_at_submission"]["commit"],
+        head(repo.path())
+    );
+}
+
+#[test]
+fn a_dirty_checkout_records_its_diff_but_untracked_files_do_not_count() {
+    let home = Home::new();
+    let repo = repository();
+    std::fs::write(repo.path().join("untracked.txt"), "new\n").unwrap();
+    let record = submit_from(&home, repo.path(), &[]);
+    assert_eq!(
+        record["provenance"]["checkout_at_submission"]["dirty"],
+        false
+    );
+
+    std::fs::write(repo.path().join("tracked.txt"), "two\n").unwrap();
+    let record = submit_from(&home, repo.path(), &[]);
+    let checkout = &record["provenance"]["checkout_at_submission"];
+    assert_eq!(checkout["dirty"], true);
+    let diff = checkout["diff"].as_str().unwrap();
+    assert!(diff.contains("-one") && diff.contains("+two"), "{diff}");
+    assert_eq!(checkout.get("truncated"), None);
+}
+
+#[test]
+fn a_diff_over_the_cap_is_truncated_and_marked() {
+    let home = Home::new();
+    let repo = repository();
+    let big = "x".repeat(2 * 1024 * 1024);
+    std::fs::write(repo.path().join("tracked.txt"), big).unwrap();
+    let record = submit_from(&home, repo.path(), &[]);
+    let checkout = &record["provenance"]["checkout_at_submission"];
+    assert_eq!(checkout["truncated"], true);
+    assert_eq!(checkout["diff"].as_str().unwrap().len(), 1024 * 1024);
+}
+
+#[test]
+fn outside_a_repository_there_is_no_checkout() {
+    let home = Home::new();
+    let dir = TempDir::new().unwrap();
+    let record = submit_from(&home, dir.path(), &[]);
+    assert!(record["provenance"].is_object());
+    assert_eq!(record["provenance"].get("checkout_at_submission"), None);
+}
+
+#[test]
+fn only_allowlisted_variables_are_stored_in_full() {
+    let home = Home::new();
+    let dir = TempDir::new().unwrap();
+    let record = submit_from(
+        &home,
+        dir.path(),
+        &[
+            ("MY_TOKEN", "s3cret"),
+            ("CUDA_VISIBLE_DEVICES", "0,1"),
+            ("OMP_NUM_THREADS", "3"),
+            ("KEPT", "visible"),
+            ("VAI_ENV_ALLOW", "KEPT, OTHER"),
+        ],
+    );
+    let env = &record["provenance"]["env"];
+    assert_eq!(env["CUDA_VISIBLE_DEVICES"], json!({"value": "0,1"}));
+    assert_eq!(env["OMP_NUM_THREADS"], json!({"value": "3"}));
+    assert_eq!(env["KEPT"], json!({"value": "visible"}));
+    // SHA-256 of "s3cret".
+    assert_eq!(
+        env["MY_TOKEN"],
+        json!({"sha256": "1ec1c26b50d5d3c58d9583181af8076655fe00756bf7285940ba3670f99fcba0"})
+    );
+
+    for entry in walk(&home.state()) {
+        let bytes = std::fs::read(&entry).unwrap();
+        assert!(
+            !String::from_utf8_lossy(&bytes).contains("s3cret"),
+            "{} holds the secret",
+            entry.display()
+        );
+    }
+}
+
+fn walk(dir: &std::path::Path) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            files.extend(walk(&path));
+        } else if path.is_file() {
+            files.push(path);
+        }
+    }
+    files
+}
+
+#[test]
+fn resubmitting_records_which_hashed_variables_changed() {
+    let home = Home::new();
+    let mut hold = home.command(&["submit", "--cpus", "4", "--", "sleep", "3"]);
+    assert!(hold.output().unwrap().status.success());
+    let mut queued = home.command(&["submit", "--cpus", "4", "--", "true"]);
+    queued.env("MY_TOKEN", "a").env("STEADY", "same");
+    assert!(queued.output().unwrap().status.success());
+
+    let lock = std::fs::read_to_string(home.state().join("daemon.lock")).unwrap();
+    assert!(
+        Command::new("kill")
+            .args(["-KILL", lock.trim()])
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert_eq!(home.state_of(2), "stale");
+
+    let mut resubmit = home.command(&["resubmit", "2"]);
+    resubmit.env("MY_TOKEN", "b").env("STEADY", "same");
+    assert!(resubmit.output().unwrap().status.success());
+    let record = home.json(&["show", "2"]);
+    let changed = record["provenance"]["resubmit_changed"].as_array().unwrap();
+    assert!(changed.contains(&json!("MY_TOKEN")), "{changed:?}");
+    assert!(!changed.contains(&json!("STEADY")), "{changed:?}");
 }
 
 #[test]

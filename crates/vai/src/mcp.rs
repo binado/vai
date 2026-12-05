@@ -27,6 +27,7 @@ use crate::client::Client;
 use crate::commands::{environment, shown};
 use crate::error::Error;
 use crate::execute::Exit;
+use crate::provenance;
 
 /// The longest a `wait` blocks, whatever the caller asks for.
 const MAX_WAIT_SECS: u64 = 300;
@@ -250,8 +251,10 @@ impl Daemon {
             Some(cwd) => here.join(cwd),
             None => here,
         };
-        let mut submit = Submit::new(argv, cwd)
-            .with_env(environment())
+        let env = environment();
+        let mut submit = Submit::new(argv, cwd.clone())
+            .with_provenance(provenance::capture(&cwd, &env))
+            .with_env(env)
             .with_session(&self.session);
         if let Some(cpus) = args.cpus {
             let cpus = std::num::NonZeroU32::new(cpus)

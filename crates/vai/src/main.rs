@@ -5,6 +5,7 @@ mod error;
 mod execute;
 mod input;
 mod mcp;
+mod provenance;
 mod style;
 mod ui;
 
