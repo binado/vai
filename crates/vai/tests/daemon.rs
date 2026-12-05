@@ -89,6 +89,16 @@ impl Home {
             .to_owned()
     }
 
+    /// Waits until job `id` is running with its process recorded: a job is
+    /// `running` for a moment before it is spawned (its checkout is checked
+    /// first), and a daemon killed in that gap loses it.
+    fn until_spawned(&self, id: impl std::fmt::Display) {
+        self.until(&format!("job {id} to be spawned"), || {
+            let record = self.json(&["show", &id.to_string()]);
+            record["state"] == "running" && record.get("process").is_some()
+        });
+    }
+
     fn until(&self, what: &str, mut done: impl FnMut() -> bool) {
         let deadline = Instant::now() + Duration::from_secs(10);
         while !done() {
@@ -250,7 +260,7 @@ fn cancel_stops_a_running_job_and_a_queued_one() {
     let home = Home::new();
     home.submit(&["--cpus", "4", "--", "sleep", "30"]);
     home.submit(&["--cpus", "4", "--", "true"]);
-    home.until("job 1 to run", || home.state_of(1) == "running");
+    home.until_spawned(1);
 
     assert_eq!(home.ok(&["cancel", "1", "2"]), "1\n2\n");
     home.vai(&["wait", "1", "2"]);
@@ -264,7 +274,7 @@ fn a_paused_job_stays_paused_until_resumed() {
     let home = Home::new();
     let blocker = home.submit(&["--cpus", "4", "--", "sleep", "30"]);
     let held = home.submit(&["--cpus", "4", "--", "true"]);
-    home.until("the blocker to run", || home.state_of(blocker) == "running");
+    home.until_spawned(blocker);
 
     assert_eq!(home.ok(&["pause", "2"]), "2\n");
     assert_eq!(home.state_of(held), "paused");
@@ -280,7 +290,7 @@ fn a_paused_job_stays_paused_until_resumed() {
 
     let again = home.submit(&["--cpus", "4", "--", "sleep", "30"]);
     let other = home.submit(&["--cpus", "4", "--", "true"]);
-    home.until("the sleeper to run", || home.state_of(again) == "running");
+    home.until_spawned(again);
     home.ok(&["pause", &other.to_string()]);
     assert_eq!(
         home.ok(&["cancel", &other.to_string()]),
@@ -443,7 +453,7 @@ fn a_sweep_job_can_be_cancelled_by_its_target() {
         &["grid", "--max-running", "1"],
         "[\"sleep\", \"30\"]\n[\"sleep\", \"30\"]\n[\"sleep\", \"30\"]\n",
     );
-    home.until("the first job to run", || home.state_of(1) == "running");
+    home.until_spawned(1);
 
     assert_eq!(home.ok(&["cancel", "grid.2"]), "3\n");
 
@@ -488,7 +498,7 @@ fn a_sweep_keeps_its_cap_across_a_daemon_crash() {
         &["grid", "--max-running", "1"],
         "[\"sleep\", \"30\"]\n[\"echo\", \"one\"]\n[\"echo\", \"two\"]\n",
     );
-    home.until("the first job to run", || home.state_of(1) == "running");
+    home.until_spawned(1);
     let lock = std::fs::read_to_string(home.state().join("daemon.lock")).unwrap();
     let killed = Command::new("kill")
         .args(["-KILL", lock.trim()])
@@ -528,7 +538,7 @@ fn the_daemon_starts_on_demand_and_stops_on_request() {
     assert_eq!(mode & 0o777, 0o700, "the state directory is private");
 
     home.submit(&["--", "sleep", "30"]);
-    home.until("job 1 to run", || home.state_of(1) == "running");
+    home.until_spawned(1);
     assert_failure(
         &home.vai(&["daemon", "stop"]),
         1,
@@ -659,7 +669,7 @@ fn m0_jobs_share_a_budget_and_survive_a_daemon_crash() {
 fn restarting_the_daemon_keeps_its_running_jobs() {
     let home = Home::new();
     let id = home.submit(&["--", "sleep", "30"]);
-    home.until("the job to run", || home.state_of(id) == "running");
+    home.until_spawned(id);
 
     home.ok(&["daemon", "restart"]);
 
@@ -866,7 +876,7 @@ fn resubmitting_records_which_hashed_variables_changed() {
 fn stopping_the_daemon_with_a_signal_does_not_wait_for_its_jobs() {
     let home = Home::new();
     let id = home.submit(&["--", "sleep", "30"]);
-    home.until("the job to run", || home.state_of(id) == "running");
+    home.until_spawned(id);
     let lock = std::fs::read_to_string(home.state().join("daemon.lock")).unwrap();
     let pid = lock.trim();
 
@@ -890,7 +900,7 @@ fn clean_deletes_finished_jobs_and_never_reuses_their_ids() {
     let done = home.submit(&["--", "true"]);
     home.ok(&["wait", &done.to_string()]);
     let running = home.submit(&["--", "sleep", "30"]);
-    home.until("the job to run", || home.state_of(running) == "running");
+    home.until_spawned(running);
     let dir = |id: u64| home.state().join("jobs").join(id.to_string());
     assert!(dir(done).is_dir());
 
@@ -925,7 +935,7 @@ fn a_wait_for_a_job_that_is_cleaned_meanwhile_is_an_error() {
     let failed = home.submit(&["--", "false"]);
     home.vai(&["wait", &failed.to_string()]);
     let running = home.submit(&["--", "sleep", "30"]);
-    home.until("the job to run", || home.state_of(running) == "running");
+    home.until_spawned(running);
 
     let wait = home
         .command(&["wait", &failed.to_string(), &running.to_string()])
