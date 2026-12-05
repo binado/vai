@@ -213,7 +213,15 @@ pub fn logs(args: &jobs::Logs) -> Result<Exit, Error> {
             }
             Err(error) => return Err(error),
         };
-        offset = copy_from(&path, offset)?;
+        match copy_from(&path, offset)? {
+            Some(next) => offset = next,
+            // A job that never started has no log. Otherwise the log is gone
+            // because the job was cleaned, which `show_job` reports.
+            None if ended(state) => {
+                show_job(&mut client, &args.target)?;
+            }
+            None => {}
+        }
         if ended(state) {
             return Ok(Exit::Success);
         }
@@ -226,11 +234,12 @@ fn ended(state: JobState) -> bool {
     state.is_final() || state == JobState::Stale
 }
 
-/// Prints the log at `path` from `offset` on, and returns the offset after it.
-fn copy_from(path: &std::path::Path, offset: u64) -> Result<u64, Error> {
+/// Prints the log at `path` from `offset` on, and returns the offset after it,
+/// or `None` when there is no such file.
+fn copy_from(path: &std::path::Path, offset: u64) -> Result<Option<u64>, Error> {
     let mut file = match File::open(path) {
         Ok(file) => file,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(offset),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(read_error(path, error)),
     };
     file.seek(SeekFrom::Start(offset))
@@ -239,7 +248,7 @@ fn copy_from(path: &std::path::Path, offset: u64) -> Result<u64, Error> {
     file.read_to_end(&mut bytes)
         .map_err(|error| read_error(path, error))?;
     write_stdout(&bytes)?;
-    Ok(offset + bytes.len() as u64)
+    Ok(Some(offset + bytes.len() as u64))
 }
 
 /// Writes `bytes` to standard output, reporting a reader that went away.

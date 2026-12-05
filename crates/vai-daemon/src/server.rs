@@ -628,6 +628,15 @@ impl Daemon {
             None => all_final.await,
         }
         let jobs = self.lock().records(&ids);
+        // A job cleaned while it was waited for has no result to report.
+        if let Some(id) = ids
+            .iter()
+            .find(|id| !jobs.iter().any(|job| job.id() == **id))
+        {
+            return Err(RequestError::UnknownTarget {
+                target: Target::Job(*id),
+            });
+        }
         let timed_out = jobs.iter().any(|job| !settled(job.state()));
         Ok(Response::Waited { jobs, timed_out })
     }
