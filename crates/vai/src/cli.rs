@@ -44,6 +44,8 @@ pub enum Command {
     Wait(jobs::Wait),
     /// Cancel jobs.
     Cancel(jobs::Targets),
+    /// Delete finished jobs' directories.
+    Clean(jobs::Clean),
     /// Run or control the daemon.
     Daemon(jobs::Daemon),
 }
@@ -283,6 +285,18 @@ pub mod jobs {
         pub targets: Vec<Target>,
     }
 
+    /// Arguments of `vai clean`.
+    #[derive(Debug, Args)]
+    pub struct Clean {
+        /// Jobs or sweeps: `<id>`, `<sweep>.<index>` or `<sweep>`. Without any, every finished job.
+        #[arg(value_name = "TARGET")]
+        pub targets: Vec<Target>,
+
+        /// Only jobs that ended at least this long ago: `90s`, `10m`, `2h`, `30d`.
+        #[arg(long, value_name = "DURATION", value_parser = super::duration)]
+        pub older_than: Option<Duration>,
+    }
+
     /// Arguments of `vai daemon`.
     #[derive(Debug, Args)]
     pub struct Daemon {
@@ -317,13 +331,14 @@ pub mod jobs {
     }
 }
 
-/// Parses `<number><unit>` with unit `s`, `m` or `h`, or plain seconds.
+/// Parses `<number><unit>` with unit `s`, `m`, `h` or `d`, or plain seconds.
 fn duration(text: &str) -> Result<Duration, String> {
-    let invalid = || format!("`{text}` is not a duration such as `90s`, `10m` or `2h`");
+    let invalid = || format!("`{text}` is not a duration such as `90s`, `10m` or `2h` or `30d`");
     let (number, scale) = match text.as_bytes().last() {
         Some(b's') => (&text[..text.len() - 1], 1),
         Some(b'm') => (&text[..text.len() - 1], 60),
         Some(b'h') => (&text[..text.len() - 1], 3600),
+        Some(b'd') => (&text[..text.len() - 1], 86400),
         _ => (text, 1),
     };
     if number.is_empty() || !number.bytes().all(|byte| byte.is_ascii_digit()) {

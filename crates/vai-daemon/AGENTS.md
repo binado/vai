@@ -17,7 +17,9 @@ server. Unix only. `#![forbid(unsafe_code)]`: platform calls go through `nix`,
   next_id, now, alive)` rebuilds the state after a restart (running → orphaned or
   lost, queued/paused → stale) and returns the ids whose record changed;
   `check_resubmit` and `resubmit` queue a stale job again, and `withdraw` forgets a job
-  that was just submitted and could not be stored. Only `restore` can leave the reserved
+  that was just submitted and could not be stored. `finished(older_than_ms, now)`
+  lists the final jobs (by end time) and `forget` drops final ones, refusing the
+  whole set when one is not final (`StateError::NotFinal`). Only `restore` can leave the reserved
   CPUs above a shrunk capacity; `start` asserts that scheduling never does.
 - **`schedule`** — `schedule(&mut State) -> Vec<Start>`: FIFO with backfill over the
   queued jobs. It decides with a local free-CPU count, then calls the crate-private
@@ -29,7 +31,7 @@ server. Unix only. `#![forbid(unsafe_code)]`: platform calls go through `nix`,
   environment.
 - **`store`** — `Store`: creates the directories (0700), writes `meta.json` and
   `next_id` atomically (`.partial`, fsync, rename), `scan`s records back (skipping
-  and reporting bad ones), and opens the logs for appending.
+  and reporting bad ones), `remove`s a job's directory (record first), and opens the logs for appending.
 - **`process`** (private) — spawns a job in its own process group with output on its
   log files; reads a process's start time (`/proc/<pid>/stat` on Linux, `libproc` on
   macOS); `alive`, `terminate` (SIGTERM, then SIGKILL after the grace).

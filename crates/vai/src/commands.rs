@@ -9,8 +9,8 @@ use std::time::{Duration, Instant};
 use serde_json::json;
 use vai_daemon::{Config, DaemonError, Paths, serve, signal_stop};
 use vai_proto::{
-    Argv, Cancel, JobRecord, JobState, LogRange, LogStream, Logs, Request, Response, Resubmit,
-    Show, Shutdown, Status, Submit, Target, Wait,
+    Argv, Cancel, Clean, JobRecord, JobState, LogRange, LogStream, Logs, Request, Response,
+    Resubmit, Show, Shutdown, Status, Submit, Target, Wait,
 };
 
 use crate::cli::jobs;
@@ -305,6 +305,23 @@ pub fn cancel(args: &jobs::Targets) -> Result<Exit, Error> {
     let mut client = Client::connect_or_start(&paths()?)?;
     match client.request(&Request::Cancel(Cancel::new(args.targets.clone())))? {
         Response::Cancelled { ids } => print_ids(&ids),
+        other => return Err(unexpected(&other)),
+    }
+    Ok(Exit::Success)
+}
+
+pub fn clean(args: &jobs::Clean) -> Result<Exit, Error> {
+    let mut clean = if args.targets.is_empty() {
+        Clean::all()
+    } else {
+        Clean::of(args.targets.clone())
+    };
+    if let Some(age) = args.older_than {
+        clean = clean.older_than(age);
+    }
+    let mut client = Client::connect_or_start(&paths()?)?;
+    match client.request(&Request::Clean(clean))? {
+        Response::Cleaned { ids } => print_ids(&ids),
         other => return Err(unexpected(&other)),
     }
     Ok(Exit::Success)

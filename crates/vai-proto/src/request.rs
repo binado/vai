@@ -26,6 +26,8 @@ pub enum Request {
     Show(Show),
     /// Read a job's output.
     Logs(Logs),
+    /// Delete finished jobs' directories.
+    Clean(Clean),
     /// Stop the daemon.
     Shutdown(Shutdown),
 }
@@ -348,6 +350,46 @@ impl Logs {
     /// The part to read.
     pub fn range(&self) -> LogRange {
         self.range
+    }
+}
+
+/// Finished jobs to delete, with their directories.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub struct Clean {
+    targets: Vec<Target>,
+    older_than_ms: Option<u64>,
+}
+
+impl Clean {
+    /// Every finished job.
+    pub fn all() -> Self {
+        Self::default()
+    }
+
+    /// The finished jobs of `targets`; the daemon refuses the request if one
+    /// of them is not final.
+    pub fn of(targets: Vec<Target>) -> Self {
+        Self {
+            targets,
+            older_than_ms: None,
+        }
+    }
+
+    /// Only jobs that ended at least `age` ago, rounded down to milliseconds.
+    #[must_use]
+    pub fn older_than(mut self, age: Duration) -> Self {
+        self.older_than_ms = Some(u64::try_from(age.as_millis()).unwrap_or(u64::MAX));
+        self
+    }
+
+    /// The jobs and sweeps named; none means every finished job.
+    pub fn targets(&self) -> &[Target] {
+        &self.targets
+    }
+
+    /// The least time since a job ended.
+    pub fn older_than_age(&self) -> Option<Duration> {
+        self.older_than_ms.map(Duration::from_millis)
     }
 }
 

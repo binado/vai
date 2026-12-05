@@ -18,8 +18,8 @@ use tokio::process::Child;
 use tokio::sync::{Notify, watch};
 use tokio::task::JoinHandle;
 use vai_proto::{
-    Cancel, Handshake, JobId, JobRecord, JobState, LogRange, LogStream, Logs, Process, Request,
-    RequestError, Response, Resubmit, Show, Shutdown, Status, Submit, Target, Wait,
+    Cancel, Clean, Handshake, JobId, JobRecord, JobState, LogRange, LogStream, Logs, Process,
+    Request, RequestError, Response, Resubmit, Show, Shutdown, Status, Submit, Target, Wait,
 };
 
 use crate::process::{self, GRACE};
@@ -113,6 +113,7 @@ impl From<StateError> for RequestError {
                 target: Target::Job(id),
             },
             StateError::NotStale { id, state } => Self::NotStale { id, state },
+            StateError::NotFinal { id, state } => Self::NotFinal { id, state },
             other => Self::Internal {
                 message: other.to_string(),
             },
@@ -537,6 +538,7 @@ impl Daemon {
             Request::Wait(wait) => self.wait(&wait).await,
             Request::Cancel(cancel) => self.cancel(&cancel),
             Request::Resubmit(resubmit) => self.resubmit(&resubmit),
+            Request::Clean(clean) => self.clean(&clean),
             Request::Shutdown(shutdown) => self.shutdown(&shutdown).await,
             _ => Err(RequestError::BadRequest {
                 message: "this daemon does not know that request".to_owned(),
@@ -665,6 +667,46 @@ impl Daemon {
         drop(shared);
         self.wake.notify_one();
         Ok(Response::Resubmitted { ids })
+    }
+
+    fn clean(&self, clean: &Clean) -> Result<Response, RequestError> {
+        let older_than_ms = clean
+            .older_than_age()
+            .map(|age| u64::try_from(age.as_millis()).unwrap_or(u64::MAX));
+        // Forget under the lock, so a job can no longer start or be served,
+        // and delete after it, so slow deletes do not hold up other requests.
+        let (ids, store) = {
+            let mut shared = self.lock();
+            let now = now_ms();
+            let ids = if clean.targets().is_empty() {
+                shared.state.finished(older_than_ms, now)
+            } else {
+                let named = shared.resolve(clean.targets())?;
+                // Every named job must be final, even one too young to go.
+                for id in &named {
+                    let state = shared.state.job(*id).map(|job| job.state());
+                    if let Some(state) = state.filter(|state| !state.is_final()) {
+                        return Err(RequestError::NotFinal { id: *id, state });
+                    }
+                }
+                let old_enough = shared.state.finished(older_than_ms, now);
+                named
+                    .into_iter()
+                    .filter(|id| old_enough.contains(id))
+                    .collect()
+            };
+            shared.state.forget(&ids)?;
+            for id in &ids {
+                shared.watches.remove(id);
+            }
+            (ids, shared.store.clone())
+        };
+        for id in &ids {
+            store.remove(*id).map_err(|error| RequestError::Internal {
+                message: error.to_string(),
+            })?;
+        }
+        Ok(Response::Cleaned { ids })
     }
 
     async fn shutdown(&self, shutdown: &Shutdown) -> Result<Response, RequestError> {

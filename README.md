@@ -71,13 +71,14 @@ vai logs TARGET [--tail N] [--follow] [--stderr]
 vai wait TARGET… [--timeout DURATION] [--json]
 vai cancel TARGET…
 vai resubmit TARGET… | --stale
+vai clean [--older-than DURATION] [TARGET…]
 vai daemon [--cpus N] [start | stop [--force] | restart | status]
 ```
 
 `vai submit` queues one job with a per-user daemon. Jobs submitted to the same daemon share a budget of requested CPUs: a job starts once its `--cpus` (default 1) fit in what running jobs leave free. Queued jobs start in submit order, except that a later, smaller job starts while an earlier, larger one waits (FIFO with backfill). A job that needs more CPUs than the whole budget is refused. The budget is the number of physical cores, or `vai daemon --cpus N`, or `$VAI_CPUS`. It is a coordination, not a limit: vai does not stop a job from using more cores, and processes outside the daemon are not counted.
 
 - A job runs `ARGV` directly, never through a shell, in the caller's current directory and with the caller's environment, both captured at submission. Environment variables that are not UTF-8 are left out, with a warning. Its standard input is `/dev/null`, and it leads its own process group.
-- Each job has a directory under the state directory, `$XDG_STATE_HOME/vai` or `~/.local/state/vai`: `jobs/<id>/meta.json` is its record (the same JSON `vai show` prints), and `stdout.log` and `stderr.log` receive its output directly. The environment is never written to disk. Nothing is deleted automatically.
+- Each job has a directory under the state directory, `$XDG_STATE_HOME/vai` or `~/.local/state/vai`: `jobs/<id>/meta.json` is its record (the same JSON `vai show` prints), and `stdout.log` and `stderr.log` receive its output directly. The environment is never written to disk. Nothing is deleted automatically; `vai clean` deletes directories on request.
 - Ids are integers counting from 1, never reused. A `TARGET` is a job id (`12`), a job of a sweep (`grid.3`) or a whole sweep (`grid`); sweeps are not implemented yet, so sweep targets are unknown.
 - Any of these subcommands starts the daemon in the background when none is running, with its messages in `daemon.log`. `vai daemon` runs it in the foreground instead; `start`, `stop`, `restart` and `status` control the background one. `stop` is refused while jobs run, unless `--force`, which cancels them first. A daemon of another protocol version is refused with a hint to run `vai daemon restart`, which always stops the daemon with SIGTERM (its jobs keep running and are recovered) and starts a new one.
 - `--session` defaults to `$VAI_SESSION`. Sessions are labels, not access control. `vai ps` lists the caller's session, or every job without a session or with `--all`.
@@ -89,18 +90,20 @@ If the daemon dies (or the machine reboots) and starts again:
 - A job whose process group is still alive is `orphaned`. It keeps its CPUs, and its logs keep growing, until its whole process group is gone; it is then `lost`, with no exit status.
 - A job that was queued is `stale`, because its environment was only in memory. Nothing runs it again by itself. `vai ps` lists stale jobs first, and `vai resubmit` queues them again under the same ids with the caller's current environment.
 
+`vai clean` deletes the directories of finished jobs (`succeeded`, `failed`, `cancelled` or `lost`) and forgets them: `vai show` then says the job is unknown. Without targets it cleans every finished job; `--older-than 30d` keeps those that ended more recently. Naming a job that is not finished (queued, running, orphaned or stale) is refused and cleans nothing. Ids are not reused afterwards.
+
 Output:
 
 - `vai submit` prints the id, or `{"id": N}` with `--json`.
 - `vai ps` prints a table of id, state, CPUs, label and the command as shell syntax; `--json` prints a JSON array of records.
 - `vai logs` prints the job's standard output (`--stderr`: its standard error), or only its last `N` lines. `--follow` keeps printing what is written until the job ends.
 - `vai wait` returns when every job is final or stale, or when `--timeout` runs out, and prints one `<id> <state>` line per job, or `{"jobs": [records], "timed_out": bool}` with `--json`. If the daemon dies meanwhile, it restarts it and keeps waiting. It exits 0 when every job succeeded, 1 otherwise.
-- `vai cancel` and `vai resubmit` print the ids they changed, one per line.
+- `vai cancel`, `vai resubmit` and `vai clean` print the ids they changed, one per line.
 - `vai daemon status` prints `running …` and exits 0, or `not running` and exits 1.
 
-Errors, such as an unknown id or a job larger than the budget, exit 1; usage errors exit 2. `DURATION` is a number of seconds, optionally followed by `s`, `m` or `h`.
+Errors, such as an unknown id or a job larger than the budget, exit 1; usage errors exit 2. `DURATION` is a number of seconds, optionally followed by `s`, `m`, `h` or `d`.
 
-Not implemented yet: `--threads` is recorded but no thread variables are set, and `submit --sweep`, `--max-running`, GPUs, pause and resume, `vai clean` and `vai mcp` do not exist yet (`submit --sweep` exits 1 with `` `vai submit --sweep` is not implemented yet ``). The daemon runs on Unix only.
+Not implemented yet: `--threads` is recorded but no thread variables are set, and `submit --sweep`, `--max-running`, GPUs, pause and resume, and `vai mcp` do not exist yet (`submit --sweep` exits 1 with `` `vai submit --sweep` is not implemented yet ``). The daemon runs on Unix only.
 
 ## Caveats
 

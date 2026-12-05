@@ -48,7 +48,7 @@ modules are private.
 
 ```text
 vai run [INPUT] [-j N] [--keep-going] [--progress] [--log-dir DIR]
-vai submit | resubmit | ps | show | logs | wait | cancel | daemon   # see README.md
+vai submit | resubmit | ps | show | logs | wait | cancel | clean | daemon   # see README.md
 ```
 
 A bare `vai` prints the subcommands and exits 2. `submit --sweep` (and with it
