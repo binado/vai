@@ -11,17 +11,19 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use nix::fcntl::{Flock, FlockArg};
+use std::process::Child;
 use thiserror::Error;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
-use tokio::process::Child;
 use tokio::sync::{Notify, watch};
 use tokio::task::JoinHandle;
 use vai_proto::{
-    Cancel, Handshake, JobId, JobRecord, JobState, LogRange, LogStream, Logs, Process, Request,
-    RequestError, Response, Resubmit, Show, Shutdown, Status, Submit, Target, Wait,
+    Cancel, Handshake, JobId, JobRecord, JobState, LogRange, LogStream, Logs, Pause, Process,
+    Request, RequestError, Response, Resubmit, Resume, Show, Shutdown, Status, Submit, Target,
+    Wait,
 };
 
+use crate::environment::job_env;
 use crate::process::{self, GRACE};
 use crate::state::Cancellation;
 use crate::{End, Paths, State, StateError, Store, StoreError, schedule, watch as orphan};
@@ -112,6 +114,8 @@ impl From<StateError> for RequestError {
             StateError::UnknownJob(id) => Self::UnknownTarget {
                 target: Target::Job(id),
             },
+            StateError::NotQueued { id, state } => Self::NotQueued { id, state },
+            StateError::NotPaused { id, state } => Self::NotPaused { id, state },
             StateError::NotStale { id, state } => Self::NotStale { id, state },
             other => Self::Internal {
                 message: other.to_string(),
@@ -131,10 +135,14 @@ pub fn serve(paths: Paths, config: Config) -> Result<(), DaemonError> {
     if config.detach {
         nix::unistd::setsid().map_err(io::Error::from)?;
     }
-    tokio::runtime::Builder::new_multi_thread()
+    let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
-        .build()?
-        .block_on(run(paths, config))
+        .build()?;
+    let result = runtime.block_on(run(paths, config));
+    // A blocking task still reaping a running job must not hold the exit: the
+    // job keeps running and is found again by the next daemon.
+    runtime.shutdown_background();
+    result
 }
 
 /// Runs the daemon on the current runtime; see [`serve`].
@@ -427,13 +435,19 @@ impl Shared {
 
     /// Ends a job that held a reservation, as cancelled if it was being
     /// cancelled.
-    fn end(&mut self, id: JobId, end: End, exit: Option<vai_proto::Exit>) {
+    fn end(
+        &mut self,
+        id: JobId,
+        end: End,
+        exit: Option<vai_proto::Exit>,
+        rusage: Option<vai_proto::Rusage>,
+    ) {
         let end = if self.cancelling.remove(&id) {
             End::Cancelled
         } else {
             end
         };
-        if let Err(error) = self.state.finish(id, end, exit, now_ms()) {
+        if let Err(error) = self.state.finish(id, end, exit, rusage, now_ms()) {
             eprintln!("vai: {error}");
         }
         self.changed(id);
@@ -474,7 +488,7 @@ impl Daemon {
             .job(id)
             .is_some_and(|job| job.state().holds_reservation())
         {
-            shared.end(id, End::Failed, None);
+            shared.end(id, End::Failed, None, None);
         }
         drop(shared);
         self.wake.notify_one();
@@ -537,6 +551,8 @@ impl Daemon {
             Request::Logs(logs) => self.logs(&logs),
             Request::Wait(wait) => self.wait(&wait).await,
             Request::Cancel(cancel) => self.cancel(&cancel),
+            Request::Pause(pause) => self.pause(&pause),
+            Request::Resume(resume) => self.resume(&resume),
             Request::Resubmit(resubmit) => self.resubmit(&resubmit),
             Request::Shutdown(shutdown) => self.shutdown(&shutdown).await,
             _ => Err(RequestError::BadRequest {
@@ -588,7 +604,7 @@ impl Daemon {
         let shared = self.lock();
         let id = shared.resolve_one(show.target())?;
         let job = shared.records(&[id]).remove(0);
-        Ok(Response::Job { job })
+        Ok(Response::Job { job: Box::new(job) })
     }
 
     fn logs(&self, logs: &Logs) -> Result<Response, RequestError> {
@@ -640,6 +656,36 @@ impl Daemon {
             }
         }
         Ok(Response::Cancelled { ids })
+    }
+
+    fn pause(&self, pause: &Pause) -> Result<Response, RequestError> {
+        let mut shared = self.lock();
+        let ids = shared.resolve(pause.targets())?;
+        // Every job is checked before any is paused, so a refusal changes
+        // nothing.
+        for id in &ids {
+            shared.state.check_pause(*id)?;
+        }
+        for id in &ids {
+            shared.state.pause(*id)?;
+            shared.changed(*id);
+        }
+        Ok(Response::Paused { ids })
+    }
+
+    fn resume(&self, resume: &Resume) -> Result<Response, RequestError> {
+        let mut shared = self.lock();
+        let ids = shared.resolve(resume.targets())?;
+        for id in &ids {
+            shared.state.check_resume(*id)?;
+        }
+        for id in &ids {
+            shared.state.resume(*id)?;
+            shared.changed(*id);
+        }
+        drop(shared);
+        self.wake.notify_one();
+        Ok(Response::Resumed { ids })
     }
 
     fn resubmit(&self, resubmit: &Resubmit) -> Result<Response, RequestError> {
@@ -727,15 +773,16 @@ impl Daemon {
             if let Err(error) = shared.persist(id) {
                 eprintln!("vai: job {id} failed to start: {error}");
                 note_spawn_failure(&shared.store.paths().stderr(id), &error);
-                shared.end(id, End::Failed, None);
+                shared.end(id, End::Failed, None, None);
                 failed = true;
                 continue;
             }
             let job = shared.state.job(id).expect("started jobs exist");
             let env = job.env().cloned().unwrap_or_default();
-            match process::spawn(&shared.store, job.record(), &env) {
+            let env_set = job_env(job.record());
+            match process::spawn(&shared.store, job.record(), &env, &env_set) {
                 Ok((child, process)) => {
-                    if let Err(error) = shared.state.spawned(id, process, now_ms()) {
+                    if let Err(error) = shared.state.spawned(id, process, env_set, now_ms()) {
                         eprintln!("vai: {error}");
                     }
                     shared.changed(id);
@@ -744,7 +791,7 @@ impl Daemon {
                 Err(error) => {
                     eprintln!("vai: job {id} failed to start: {error}");
                     note_spawn_failure(&shared.store.paths().stderr(id), &error);
-                    shared.end(id, End::Failed, None);
+                    shared.end(id, End::Failed, None, None);
                     failed = true;
                 }
             }
@@ -752,29 +799,33 @@ impl Daemon {
         (children, failed)
     }
 
-    async fn supervise(self: Arc<Self>, id: JobId, mut child: Child) {
+    async fn supervise(self: Arc<Self>, id: JobId, child: Child) {
         let pgid = child.id();
-        let status = child.wait().await;
+        let reaped = tokio::task::spawn_blocking(move || process::reap(child))
+            .await
+            .unwrap_or_else(|error| Err(io::Error::other(error)));
         // A cancelled job keeps its CPUs until its whole group is gone: the
         // leader may exit on SIGTERM while a descendant waits for SIGKILL.
-        if let Some(pgid) = pgid.filter(|_| self.lock().cancelling.contains(&id)) {
+        if self.lock().cancelling.contains(&id) {
             process::until_group_gone(pgid).await;
         }
-        let (end, exit) = match status {
-            Ok(status) if status.success() => (End::Succeeded, process::exit(status)),
-            Ok(status) => (End::Failed, process::exit(status)),
+        let (end, exit, rusage) = match reaped {
+            Ok((status, rusage)) if status.success() => {
+                (End::Succeeded, process::exit(status), Some(rusage))
+            }
+            Ok((status, rusage)) => (End::Failed, process::exit(status), Some(rusage)),
             Err(error) => {
                 eprintln!("vai: waiting for job {id}: {error}");
-                (End::Failed, None)
+                (End::Failed, None, None)
             }
         };
-        self.lock().end(id, end, exit);
+        self.lock().end(id, end, exit, rusage);
         self.wake.notify_one();
     }
 
     async fn orphan(self: Arc<Self>, id: JobId, process: Process) {
         orphan::until_gone(process, self.config.group_probe).await;
-        self.lock().end(id, End::Lost, None);
+        self.lock().end(id, End::Lost, None, None);
         self.wake.notify_one();
     }
 

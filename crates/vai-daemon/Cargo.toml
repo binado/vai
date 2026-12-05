@@ -18,7 +18,8 @@ num_cpus = "1.17"
 serde = "1.0"
 serde_json = "1.0"
 thiserror = "2.0"
-tokio = { version = "1.47", features = ["io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
+tokio = { version = "1.47", features = ["io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+wait4 = "0.1"
 vai-proto = { version = "0.3.0", path = "../vai-proto" }
 
 [target.'cfg(target_os = "macos")'.dependencies]
