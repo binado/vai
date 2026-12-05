@@ -131,10 +131,14 @@ pub fn serve(paths: Paths, config: Config) -> Result<(), DaemonError> {
     if config.detach {
         nix::unistd::setsid().map_err(io::Error::from)?;
     }
-    tokio::runtime::Builder::new_multi_thread()
+    let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
-        .build()?
-        .block_on(run(paths, config))
+        .build()?;
+    let result = runtime.block_on(run(paths, config));
+    // A blocking task still reaping a running job must not hold the exit: the
+    // job keeps running and is found again by the next daemon.
+    runtime.shutdown_background();
+    result
 }
 
 /// Runs the daemon on the current runtime; see [`serve`].
