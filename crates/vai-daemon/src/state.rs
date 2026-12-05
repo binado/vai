@@ -602,13 +602,13 @@ impl State {
     }
 
     /// Forgets the final jobs `ids`. Their ids are not reused. A sweep that
-    /// loses its last job is forgotten too.
+    /// loses its last job is forgotten too, and its name returned.
     ///
     /// # Errors
     ///
     /// [`StateError::UnknownJob`], or [`StateError::NotFinal`] for the first
     /// job that is not final; nothing is forgotten then.
-    pub fn forget(&mut self, ids: &[JobId]) -> Result<(), StateError> {
+    pub fn forget(&mut self, ids: &[JobId]) -> Result<Vec<SweepName>, StateError> {
         for id in ids {
             let job = self.jobs.get(id).ok_or(StateError::UnknownJob(*id))?;
             if !job.state().is_final() {
@@ -618,6 +618,7 @@ impl State {
                 });
             }
         }
+        let mut gone = Vec::new();
         for id in ids {
             let Some(job) = self.jobs.remove(id) else {
                 continue;
@@ -628,10 +629,11 @@ impl State {
                 sweep.jobs.remove(&index);
                 if sweep.jobs.is_empty() {
                     self.sweeps.remove(name);
+                    gone.push(name.clone());
                 }
             }
         }
-        Ok(())
+        Ok(gone)
     }
 
     /// Forgets the queued job `id`, which was just submitted and could not be

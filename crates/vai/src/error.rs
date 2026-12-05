@@ -34,10 +34,6 @@ pub enum Error {
     #[error(transparent)]
     Exec(#[from] vai_exec::Error),
 
-    /// The feature is planned but not built yet.
-    #[error("`vai {0}` is not implemented yet")]
-    NotImplemented(&'static str),
-
     /// The command given after `--` is not a command.
     #[error(transparent)]
     Argv(#[from] ParseError),

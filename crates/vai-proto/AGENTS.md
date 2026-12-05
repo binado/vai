@@ -19,17 +19,17 @@ on `serde` and `thiserror`: no tokio, no I/O, no CLI crates. `#![forbid(unsafe_c
 - **`Threads`** — `Auto` (default), `Count(NonZeroU32)`, `Off`; written `auto|N|off`.
 - **`Handshake`**, **`PROTOCOL_VERSION`** — `check(client_version)` compares only the
   protocol, never the releases; `VersionMismatch` says to run `vai daemon restart`.
-- **`Request`** — internally tagged on `"type"`: `Submit`, `Status`, `Wait`,
+- **`Request`** — internally tagged on `"type"`: `Submit`, `SubmitSweep` (a name, `max_running`, one `Argv` per job and the settings they share; never empty, checked when read; `submits()` gives one `Submit` each), `Status`, `Wait`,
   `Cancel`, `Resubmit`, `Show`, `Logs` (`LogStream`, `LogRange::Tail|Offset`), `Clean` and
   `Shutdown`, each a struct with private fields, a constructor, `with_*` builders and
   accessors. `Wait`'s timeout travels as `timeout_ms`.
-- **`Response`** — internally tagged on `"type"`, struct variants. `Error` carries a
+- **`Response`** — internally tagged on `"type"`, struct variants. `SweepSubmitted` answers `SubmitSweep` with the ids in index order. `Error` carries a
   `RequestError` (`#[non_exhaustive]`, tagged on `"kind"`), whose messages the CLI
   prints as they are.
 - **`JobRecord`** — the `meta.json` schema and what `show`, `ps` and `wait` return:
   one type on disk and on the wire. A job in a sweep has `sweep` and `index` (from 0),
   both or neither; the fields are optional and skipped when absent, so
-  `PROTOCOL_VERSION` is unchanged. Times are Unix milliseconds. Its state moves only
+  `PROTOCOL_VERSION` is unchanged (as it is for `SubmitSweep`, a new request an older daemon refuses as a bad request). Times are Unix milliseconds. Its state moves only
   through transition methods (`mark_running`, `record_spawn`, `end`, …), and one read
   from disk or the socket is refused when its fields contradict its state. `Process`
   holds a pid that names one group (1 to `i32::MAX`, checked when read) and an opaque,
@@ -38,6 +38,7 @@ on `serde` and `thiserror`: no tokio, no I/O, no CLI crates. `#![forbid(unsafe_c
   microseconds) is set with `end_with_usage`, only for a spawned job that ended
   succeeded, failed or cancelled. It never holds the submitted environment, only
   `env_set`, the variables vai set, recorded by `record_spawn` (empty before the spawn).
+- **`SweepRecord`** — `sweeps/<name>.json`: name, `max_running` and the job ids in index order (never empty, checked when read). It holds no environment.
 - **`Provenance`**, **`EnvEntry`**, **`GitRecord`** — what the client captures at
   submit time, carried by `Submit` and `Resubmit` (optional) and kept in
   `JobRecord::provenance`. `EnvEntry` is `Value` or `Sha256` (64 lowercase hex digits,

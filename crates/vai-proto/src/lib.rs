@@ -15,6 +15,7 @@ mod provenance;
 mod record;
 mod request;
 mod response;
+mod sweep;
 mod target;
 mod threads;
 
@@ -26,8 +27,9 @@ pub use provenance::{EnvEntry, GitRecord, Provenance};
 pub use record::{Exit, JobRecord, Process, Rusage, TransitionError};
 pub use request::{
     Cancel, Clean, LogRange, LogStream, Logs, Pause, Request, Resubmit, Resume, Show, Shutdown,
-    Status, Submit, Wait,
+    Status, Submit, SubmitSweep, Wait,
 };
 pub use response::{RequestError, Response};
+pub use sweep::SweepRecord;
 pub use target::{SweepJob, SweepName, Target};
 pub use threads::Threads;

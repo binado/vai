@@ -304,18 +304,6 @@ fn bare_vai_is_a_usage_error_and_lists_the_subcommands() {
 }
 
 #[test]
-fn sweeps_are_not_implemented_yet() {
-    assert_failure(
-        output(
-            bare(&["submit", "--sweep", "grid", "--max-running", "2"]),
-            "",
-        ),
-        1,
-        "`vai submit --sweep` is not implemented yet",
-    );
-}
-
-#[test]
 fn daemon_subcommand_arguments_are_checked() {
     for arguments in [
         &["submit"][..],
