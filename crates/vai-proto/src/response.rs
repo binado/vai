@@ -3,7 +3,7 @@ use std::num::NonZeroU32;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::{JobId, JobRecord, JobState, Target};
+use crate::{JobId, JobRecord, JobState, SweepName, Target};
 
 /// What the daemon answers to one request, one per line on the socket.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -14,6 +14,13 @@ pub enum Response {
     Submitted {
         /// Its id.
         id: JobId,
+    },
+    /// The sweep was queued.
+    SweepSubmitted {
+        /// Its name.
+        sweep: SweepName,
+        /// The ids of its jobs, in index order.
+        ids: Vec<JobId>,
     },
     /// The jobs asked for, stale jobs first, then by id.
     Jobs {
@@ -93,6 +100,13 @@ pub enum RequestError {
     NotOneJob {
         /// The name.
         target: Target,
+    },
+
+    /// A sweep with this name exists already, even if all its jobs are done.
+    #[error("there is a sweep named `{name}` already")]
+    SweepExists {
+        /// The name.
+        name: SweepName,
     },
 
     /// The job needs more CPUs than the whole budget, so it could never start.

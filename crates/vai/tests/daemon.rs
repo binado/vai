@@ -63,6 +63,25 @@ impl Home {
         self.json(&all)["id"].as_u64().unwrap()
     }
 
+    /// Runs `vai submit --sweep` with `lines` on its standard input.
+    fn submit_sweep(&self, arguments: &[&str], lines: &str) -> Output {
+        let mut child = self
+            .command(&["submit", "--sweep"])
+            .args(arguments)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(lines.as_bytes())
+            .unwrap();
+        child.wait_with_output().unwrap()
+    }
+
     fn state_of(&self, id: u64) -> String {
         self.json(&["show", &id.to_string()])["state"]
             .as_str()
@@ -313,6 +332,159 @@ fn refusals_name_the_problem() {
         1,
         "job 1 is succeeded, not stale",
     );
+}
+
+const THREE_JOBS: &str = concat!(
+    r#"["sh", "-c", "echo zero; sleep 0.2"]"#,
+    "\n\n",
+    r#"["sh", "-c", "echo one; sleep 0.2"]"#,
+    "\n",
+    r#"["sh", "-c", "echo two; sleep 0.2"]"#,
+    "\n",
+);
+
+#[test]
+fn a_sweep_runs_its_jobs_under_its_cap_and_answers_to_its_targets() {
+    let home = Home::new();
+    let output = home.submit_sweep(&["grid", "--max-running", "1", "--json"], THREE_JOBS);
+    assert!(output.status.success());
+    let submitted: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        submitted,
+        serde_json::json!({"sweep": "grid", "ids": [1, 2, 3]})
+    );
+
+    let mut most_running = 0;
+    home.until("the sweep to finish", || {
+        let jobs = home.json(&["ps", "grid", "--json"]);
+        let jobs = jobs.as_array().unwrap();
+        assert_eq!(jobs.len(), 3);
+        let running = jobs.iter().filter(|job| job["state"] == "running").count();
+        most_running = most_running.max(running);
+        jobs.iter().all(|job| job["state"] == "succeeded")
+    });
+    assert_eq!(most_running, 1, "the cap holds, and the sweep does run");
+    assert_eq!(
+        home.ok(&["wait", "grid"]),
+        "1 succeeded\n2 succeeded\n3 succeeded\n"
+    );
+
+    assert_eq!(home.ok(&["logs", "grid.1"]), "one\n");
+    let shown = home.json(&["show", "grid.2"]);
+    assert_eq!(shown["id"], 3);
+    assert_eq!(
+        (shown["sweep"].as_str(), shown["index"].as_u64()),
+        (Some("grid"), Some(2))
+    );
+    let table = home.ok(&["ps", "grid"]);
+    assert!(
+        table.contains("grid.0") && table.contains("grid.2"),
+        "{table}"
+    );
+    let record = std::fs::read(home.state().join("sweeps/grid.json")).unwrap();
+    let record: Value = serde_json::from_slice(&record).unwrap();
+    assert_eq!(record["jobs"], serde_json::json!([1, 2, 3]));
+    assert_eq!(record["max_running"], 1);
+}
+
+#[test]
+fn a_sweep_job_sees_its_sweep_and_index() {
+    let home = Home::new();
+    let lines = "[\"env\"]\n[\"env\"]\n";
+    let output = home.submit_sweep(&["grid"], lines);
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "1\n2\n");
+    home.ok(&["wait", "grid"]);
+    for index in 0..2 {
+        let logs = home.ok(&["logs", &format!("grid.{index}")]);
+        assert!(logs.contains("VAI_SWEEP=grid\n"), "{logs}");
+        assert!(
+            logs.contains(&format!("VAI_SWEEP_INDEX={index}\n")),
+            "{logs}"
+        );
+    }
+    let single = home.submit(&["--", "env"]);
+    home.ok(&["wait", &single.to_string()]);
+    assert!(
+        !home
+            .ok(&["logs", &single.to_string()])
+            .contains("VAI_SWEEP")
+    );
+}
+
+#[test]
+fn a_sweep_job_can_be_cancelled_by_its_target() {
+    let home = Home::new();
+    home.submit_sweep(
+        &["grid", "--max-running", "1"],
+        "[\"sleep\", \"30\"]\n[\"sleep\", \"30\"]\n[\"sleep\", \"30\"]\n",
+    );
+    home.until("the first job to run", || home.state_of(1) == "running");
+
+    assert_eq!(home.ok(&["cancel", "grid.2"]), "3\n");
+
+    assert_eq!(home.state_of(3), "cancelled");
+    assert_eq!(home.state_of(2), "queued", "the cap keeps it waiting");
+    home.ok(&["cancel", "grid"]);
+}
+
+#[test]
+fn a_bad_sweep_submits_nothing() {
+    let home = Home::new();
+    let output = home.submit_sweep(&["grid"], "[\"true\"]\n\n[\"true\", 1]\n");
+    assert_failure(&output, 1, "line 3");
+    let output = home.submit_sweep(&["grid"], "\n  \n");
+    assert_failure(&output, 1, "a sweep needs at least one job");
+    assert_eq!(
+        home.ok(&["ps", "--all", "--json"]),
+        "[]\n",
+        "nothing was queued"
+    );
+
+    assert!(
+        home.submit_sweep(&["grid"], "[\"true\"]\n")
+            .status
+            .success()
+    );
+    let output = home.submit_sweep(&["grid"], "[\"true\"]\n");
+    assert_failure(&output, 1, "there is a sweep named `grid` already");
+    assert_eq!(
+        home.json(&["ps", "--all", "--json"])
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn a_sweep_keeps_its_cap_across_a_daemon_crash() {
+    let home = Home::new();
+    home.submit_sweep(
+        &["grid", "--max-running", "1"],
+        "[\"sleep\", \"30\"]\n[\"echo\", \"one\"]\n[\"echo\", \"two\"]\n",
+    );
+    home.until("the first job to run", || home.state_of(1) == "running");
+    let lock = std::fs::read_to_string(home.state().join("daemon.lock")).unwrap();
+    let killed = Command::new("kill")
+        .args(["-KILL", lock.trim()])
+        .status()
+        .unwrap();
+    assert!(killed.success());
+
+    // The next client starts a new daemon.
+    assert_eq!(home.state_of(1), "orphaned");
+    assert_eq!(home.state_of(2), "stale");
+    assert_eq!(home.state_of(3), "stale");
+
+    assert_eq!(home.ok(&["resubmit", "grid.1", "grid.2"]), "2\n3\n");
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(
+        (home.state_of(2), home.state_of(3)),
+        ("queued".to_owned(), "queued".to_owned()),
+        "the orphan holds the sweep's only slot"
+    );
+    home.ok(&["cancel", "1"]);
+    assert_eq!(home.ok(&["wait", "2", "3"]), "2 succeeded\n3 succeeded\n");
 }
 
 #[test]

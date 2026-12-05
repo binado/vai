@@ -14,6 +14,7 @@ mod job;
 mod record;
 mod request;
 mod response;
+mod sweep;
 mod target;
 mod threads;
 
@@ -24,8 +25,9 @@ pub use job::{JobId, JobState};
 pub use record::{Exit, JobRecord, Process, Rusage, TransitionError};
 pub use request::{
     Cancel, LogRange, LogStream, Logs, Pause, Request, Resubmit, Resume, Show, Shutdown, Status,
-    Submit, Wait,
+    Submit, SubmitSweep, Wait,
 };
 pub use response::{RequestError, Response};
+pub use sweep::SweepRecord;
 pub use target::{SweepJob, SweepName, Target};
 pub use threads::Threads;

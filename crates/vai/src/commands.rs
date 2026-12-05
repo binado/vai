@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::num::NonZeroU32;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -10,13 +11,14 @@ use serde_json::json;
 use vai_daemon::{Config, DaemonError, Paths, serve, signal_stop};
 use vai_proto::{
     Argv, Cancel, JobRecord, JobState, LogRange, LogStream, Logs, Pause, Request, Response,
-    Resubmit, Resume, Show, Shutdown, Status, Submit, Target, Wait,
+    Resubmit, Resume, Show, Shutdown, Status, Submit, SubmitSweep, SweepName, Target, Wait,
 };
 
 use crate::cli::jobs;
 use crate::client::{self, Client};
 use crate::error::Error;
 use crate::execute::Exit;
+use crate::input;
 use crate::style;
 
 /// How often `logs --follow` looks for new output.
@@ -57,8 +59,8 @@ pub(crate) fn shown(argv: &Argv) -> String {
 }
 
 pub fn submit(args: &jobs::Submit) -> Result<Exit, Error> {
-    if args.sweep.is_some() {
-        return Err(Error::NotImplemented("submit --sweep"));
+    if let Some(name) = &args.sweep {
+        return submit_sweep(args, name);
     }
     let argv = Argv::new(args.argv.clone())?;
     let cwd = std::env::current_dir().map_err(Error::CurrentDir)?;
@@ -76,6 +78,52 @@ pub fn submit(args: &jobs::Submit) -> Result<Exit, Error> {
     match client.request(&Request::Submit(submit))? {
         Response::Submitted { id } if args.json => println!("{}", json!({ "id": id })),
         Response::Submitted { id } => println!("{id}"),
+        other => return Err(unexpected(&other)),
+    }
+    Ok(Exit::Success)
+}
+
+fn submit_sweep(args: &jobs::Submit, name: &SweepName) -> Result<Exit, Error> {
+    let mut bytes = Vec::new();
+    io::stdin()
+        .lock()
+        .read_to_end(&mut bytes)
+        .map_err(Error::ReadStdin)?;
+    let argvs = input::parse(&bytes)?
+        .iter()
+        .map(|command| {
+            let words = std::iter::once(command.get_program())
+                .chain(command.get_args())
+                .map(|word| word.to_string_lossy().into_owned())
+                .collect();
+            Argv::new(words)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let cwd = std::env::current_dir().map_err(Error::CurrentDir)?;
+    let mut sweep = SubmitSweep::new(name.clone(), argvs, cwd)?
+        .with_env(environment())
+        .with_cpus(args.cpus)
+        .with_threads(args.threads);
+    if let Some(max_running) = args.max_running {
+        let max_running = u32::try_from(max_running.get()).unwrap_or(u32::MAX);
+        sweep = sweep.with_max_running(NonZeroU32::new(max_running).expect("not zero"));
+    }
+    if let Some(label) = &args.label {
+        sweep = sweep.with_label(label);
+    }
+    if let Some(session) = &args.session {
+        sweep = sweep.with_session(session);
+    }
+    let mut client = Client::connect_or_start(&paths()?)?;
+    match client.request(&Request::SubmitSweep(sweep))? {
+        Response::SweepSubmitted { sweep, ids } if args.json => {
+            println!("{}", json!({ "sweep": sweep, "ids": ids }));
+        }
+        Response::SweepSubmitted { ids, .. } => {
+            for id in ids {
+                println!("{id}");
+            }
+        }
         other => return Err(unexpected(&other)),
     }
     Ok(Exit::Success)
@@ -117,20 +165,24 @@ pub fn ps(args: &jobs::Ps) -> Result<Exit, Error> {
 }
 
 fn print_table(jobs: &[JobRecord]) -> Result<(), Error> {
-    let rows: Vec<[String; 5]> = jobs
+    let rows: Vec<[String; 6]> = jobs
         .iter()
         .map(|job| {
             [
                 job.id().to_string(),
                 job.state().to_string(),
                 job.cpus().to_string(),
+                match (job.sweep(), job.index()) {
+                    (Some(sweep), Some(index)) => format!("{sweep}.{index}"),
+                    _ => String::new(),
+                },
                 job.label().unwrap_or("").to_owned(),
                 shown(job.argv()),
             ]
         })
         .collect();
-    let header = ["ID", "STATE", "CPUS", "LABEL", "COMMAND"].map(str::to_owned);
-    let mut widths = [0; 4];
+    let header = ["ID", "STATE", "CPUS", "SWEEP", "LABEL", "COMMAND"].map(str::to_owned);
+    let mut widths = [0; 5];
     for row in std::iter::once(&header).chain(&rows) {
         for (width, cell) in widths.iter_mut().zip(row) {
             *width = (*width).max(cell.chars().count());
@@ -140,16 +192,18 @@ fn print_table(jobs: &[JobRecord]) -> Result<(), Error> {
     for row in std::iter::once(&header).chain(&rows) {
         writeln!(
             out,
-            "{:>w0$}  {:<w1$}  {:>w2$}  {:<w3$}  {}",
+            "{:>w0$}  {:<w1$}  {:>w2$}  {:<w3$}  {:<w4$}  {}",
             row[0],
             row[1],
             row[2],
             row[3],
             row[4],
+            row[5],
             w0 = widths[0],
             w1 = widths[1],
             w2 = widths[2],
             w3 = widths[3],
+            w4 = widths[4],
         )
         .map_err(Error::WriteStdout)?;
     }

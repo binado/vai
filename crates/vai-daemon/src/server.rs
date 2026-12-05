@@ -19,8 +19,8 @@ use tokio::sync::{Notify, watch};
 use tokio::task::JoinHandle;
 use vai_proto::{
     Cancel, Handshake, JobId, JobRecord, JobState, LogRange, LogStream, Logs, Pause, Process,
-    Request, RequestError, Response, Resubmit, Resume, Show, Shutdown, Status, Submit, Target,
-    Wait,
+    Request, RequestError, Response, Resubmit, Resume, Show, Shutdown, Status, Submit, SubmitSweep,
+    SweepRecord, Target, Wait,
 };
 
 use crate::environment::job_env;
@@ -110,6 +110,7 @@ impl From<StateError> for RequestError {
     fn from(error: StateError) -> Self {
         match error {
             StateError::TooLarge { cpus, capacity } => Self::TooLarge { cpus, capacity },
+            StateError::SweepExists(name) => Self::SweepExists { name },
             StateError::UnknownTarget(target) => Self::UnknownTarget { target },
             StateError::UnknownJob(id) => Self::UnknownTarget {
                 target: Target::Job(id),
@@ -156,13 +157,16 @@ pub async fn run(paths: Paths, config: Config) -> Result<(), DaemonError> {
 
     let scan = store.scan()?;
     for skipped in scan.skipped() {
-        eprintln!("vai: skipping a job: {skipped}");
+        eprintln!("vai: skipping a stored file: {skipped}");
     }
     let next_id = store.next_id()?;
+    let (records, sweeps) = scan.into_parts();
     let (state, changed) = State::restore(
         config.cpus,
-        [],
-        scan.into_records(),
+        sweeps
+            .iter()
+            .map(|sweep| (sweep.name().clone(), sweep.max_running())),
+        records,
         next_id,
         now_ms(),
         process::alive,
@@ -546,6 +550,7 @@ impl Daemon {
     async fn handle(&self, request: Request) -> Response {
         let result = match request {
             Request::Submit(submit) => self.submit(&submit),
+            Request::SubmitSweep(sweep) => self.submit_sweep(&sweep),
             Request::Status(status) => self.status(&status),
             Request::Show(show) => self.show(&show),
             Request::Logs(logs) => self.logs(&logs),
@@ -582,6 +587,47 @@ impl Daemon {
         drop(shared);
         self.wake.notify_one();
         Ok(Response::Submitted { id })
+    }
+
+    fn submit_sweep(&self, sweep: &SubmitSweep) -> Result<Response, RequestError> {
+        let mut shared = self.lock();
+        let ids = shared.state.submit_sweep(
+            sweep.name(),
+            sweep.max_running(),
+            &sweep.submits(),
+            now_ms(),
+        )?;
+        // The jobs go to disk before the sweep file: a crash in between leaves
+        // jobs that name a sweep with no file, which restore runs uncapped,
+        // whereas a sweep file ahead of its jobs would reserve the name for
+        // nothing.
+        let stored = shared
+            .store
+            .set_next_id(shared.state.next_id())
+            .and_then(|()| ids.iter().try_for_each(|id| shared.persist(*id)))
+            .and_then(|()| {
+                let record =
+                    SweepRecord::new(sweep.name().clone(), sweep.max_running(), ids.clone())
+                        .expect("a sweep has jobs");
+                shared.store.write_sweep(&record)
+            });
+        if let Err(error) = stored {
+            for id in &ids {
+                shared.state.withdraw(*id);
+            }
+            return Err(RequestError::Internal {
+                message: error.to_string(),
+            });
+        }
+        for id in &ids {
+            shared.notify(*id);
+        }
+        drop(shared);
+        self.wake.notify_one();
+        Ok(Response::SweepSubmitted {
+            sweep: sweep.name().clone(),
+            ids,
+        })
     }
 
     fn status(&self, status: &Status) -> Result<Response, RequestError> {

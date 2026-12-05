@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Argv, Target, Threads};
+use crate::{Argv, ParseError, SweepName, Target, Threads};
 
 /// What a client asks the daemon, one per line on the socket.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -14,6 +14,8 @@ use crate::{Argv, Target, Threads};
 pub enum Request {
     /// Queue a job.
     Submit(Submit),
+    /// Queue a sweep: several jobs under one name.
+    SubmitSweep(SubmitSweep),
     /// List jobs.
     Status(Status),
     /// Wait for jobs to reach a final state.
@@ -129,6 +131,156 @@ impl Submit {
     /// The session that submitted it.
     pub fn session(&self) -> Option<&str> {
         self.session.as_deref()
+    }
+}
+
+/// The jobs of a sweep to queue, which share what the client captured when
+/// it submitted them.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "RawSubmitSweep")]
+pub struct SubmitSweep {
+    name: SweepName,
+    max_running: NonZeroU32,
+    argvs: Vec<Argv>,
+    cwd: PathBuf,
+    env: BTreeMap<String, String>,
+    cpus: NonZeroU32,
+    threads: Threads,
+    label: Option<String>,
+    session: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct RawSubmitSweep {
+    name: SweepName,
+    max_running: NonZeroU32,
+    argvs: Vec<Argv>,
+    cwd: PathBuf,
+    env: BTreeMap<String, String>,
+    cpus: NonZeroU32,
+    threads: Threads,
+    label: Option<String>,
+    session: Option<String>,
+}
+
+impl TryFrom<RawSubmitSweep> for SubmitSweep {
+    type Error = ParseError;
+
+    fn try_from(raw: RawSubmitSweep) -> Result<Self, ParseError> {
+        if raw.argvs.is_empty() {
+            return Err(ParseError::EmptySweep);
+        }
+        Ok(Self {
+            name: raw.name,
+            max_running: raw.max_running,
+            argvs: raw.argvs,
+            cwd: raw.cwd,
+            env: raw.env,
+            cpus: raw.cpus,
+            threads: raw.threads,
+            label: raw.label,
+            session: raw.session,
+        })
+    }
+}
+
+impl SubmitSweep {
+    /// The sweep `name` running `argvs` in `cwd`, in order, with an empty
+    /// environment, one CPU per job, [`Threads::Auto`] and no cap.
+    ///
+    /// # Errors
+    ///
+    /// [`ParseError::EmptySweep`] when `argvs` is empty.
+    pub fn new(name: SweepName, argvs: Vec<Argv>, cwd: PathBuf) -> Result<Self, ParseError> {
+        RawSubmitSweep {
+            name,
+            max_running: NonZeroU32::MAX,
+            argvs,
+            cwd,
+            env: BTreeMap::new(),
+            cpus: NonZeroU32::MIN,
+            threads: Threads::Auto,
+            label: None,
+            session: None,
+        }
+        .try_into()
+    }
+
+    /// At most this many jobs of the sweep run at once.
+    #[must_use]
+    pub fn with_max_running(mut self, max_running: NonZeroU32) -> Self {
+        self.max_running = max_running;
+        self
+    }
+
+    /// The full environment every job runs with.
+    #[must_use]
+    pub fn with_env(mut self, env: BTreeMap<String, String>) -> Self {
+        self.env = env;
+        self
+    }
+
+    /// How many CPUs each job reserves.
+    #[must_use]
+    pub fn with_cpus(mut self, cpus: NonZeroU32) -> Self {
+        self.cpus = cpus;
+        self
+    }
+
+    /// How each job's thread variables are set.
+    #[must_use]
+    pub fn with_threads(mut self, threads: Threads) -> Self {
+        self.threads = threads;
+        self
+    }
+
+    /// Free text shown next to every job.
+    #[must_use]
+    pub fn with_label(mut self, label: impl Into<String>) -> Self {
+        self.label = Some(label.into());
+        self
+    }
+
+    /// The session that submits the jobs.
+    #[must_use]
+    pub fn with_session(mut self, session: impl Into<String>) -> Self {
+        self.session = Some(session.into());
+        self
+    }
+
+    /// The sweep's name.
+    pub fn name(&self) -> &SweepName {
+        &self.name
+    }
+
+    /// The cap on running jobs of the sweep.
+    pub fn max_running(&self) -> NonZeroU32 {
+        self.max_running
+    }
+
+    /// The commands, in index order. Never empty.
+    pub fn argvs(&self) -> &[Argv] {
+        &self.argvs
+    }
+
+    /// One [`Submit`] per command, in index order.
+    pub fn submits(&self) -> Vec<Submit> {
+        self.argvs
+            .iter()
+            .map(|argv| {
+                let mut submit = Submit::new(argv.clone(), self.cwd.clone())
+                    .with_env(self.env.clone())
+                    .with_cpus(self.cpus)
+                    .with_threads(self.threads);
+                if let Some(label) = &self.label {
+                    submit = submit.with_label(label);
+                }
+                if let Some(session) = &self.session {
+                    submit = submit.with_session(session);
+                }
+                submit
+            })
+            .collect()
     }
 }
 

@@ -27,4 +27,8 @@ pub enum ParseError {
     /// An argv without a program.
     #[error("a command needs at least a program")]
     EmptyArgv,
+
+    /// A sweep without jobs.
+    #[error("a sweep needs at least one job")]
+    EmptySweep,
 }

@@ -7,7 +7,7 @@ use serde_json::json;
 use vai_proto::{
     Argv, Cancel, Exit, Handshake, JobId, JobRecord, JobState, LogRange, LogStream, Logs,
     ParseError, Pause, Process, Request, RequestError, Response, Resubmit, Resume, Rusage, Show,
-    Shutdown, Status, Submit, SweepJob, SweepName, Target, Threads, Wait,
+    Shutdown, Status, Submit, SubmitSweep, SweepJob, SweepName, SweepRecord, Target, Threads, Wait,
 };
 
 fn argv(words: &[&str]) -> Argv {
@@ -193,6 +193,104 @@ fn a_submit_defaults_to_one_cpu_and_auto_threads() {
     assert_eq!(submit.cpus().get(), 1);
     assert_eq!(submit.threads(), Threads::Auto);
     assert!(submit.env().is_empty());
+}
+
+#[test]
+fn a_sweep_submit_round_trips_and_makes_one_submit_per_argv() {
+    let name: SweepName = "grid".parse().unwrap();
+    let request = Request::SubmitSweep(
+        SubmitSweep::new(
+            name.clone(),
+            vec![argv(&["a"]), argv(&["b", "c"])],
+            PathBuf::from("/work"),
+        )
+        .unwrap()
+        .with_max_running(NonZeroU32::new(2).unwrap())
+        .with_cpus(NonZeroU32::new(3).unwrap())
+        .with_label("fit")
+        .with_session("s1"),
+    );
+
+    let value = round_trip(&request);
+
+    assert_eq!(value["type"], "submit_sweep");
+    assert_eq!(value["name"], "grid");
+    assert_eq!(value["max_running"], 2);
+    assert_eq!(value["argvs"], json!([["a"], ["b", "c"]]));
+    let Request::SubmitSweep(sweep) = request else {
+        unreachable!()
+    };
+    let submits = sweep.submits();
+    assert_eq!(submits.len(), 2);
+    assert_eq!(submits[1].argv(), &argv(&["b", "c"]));
+    assert_eq!(submits[1].cpus().get(), 3);
+    assert_eq!(submits[1].label(), Some("fit"));
+    assert_eq!(submits[1].session(), Some("s1"));
+}
+
+#[test]
+fn a_sweep_submit_is_uncapped_by_default() {
+    let name: SweepName = "grid".parse().unwrap();
+    let sweep = SubmitSweep::new(name, vec![argv(&["a"])], PathBuf::from("/")).unwrap();
+    assert_eq!(sweep.max_running(), NonZeroU32::MAX);
+}
+
+#[test]
+fn an_empty_sweep_or_a_bad_name_is_rejected_when_read() {
+    let name: SweepName = "grid".parse().unwrap();
+    assert_eq!(
+        SubmitSweep::new(name, Vec::new(), PathBuf::from("/")),
+        Err(ParseError::EmptySweep)
+    );
+    let base = json!({
+        "type": "submit_sweep", "name": "grid", "max_running": 1, "argvs": [["a"]],
+        "cwd": "/", "env": {}, "cpus": 1, "threads": "auto",
+        "label": null, "session": null,
+    });
+    assert!(serde_json::from_value::<Request>(base.clone()).is_ok());
+    for (field, value) in [
+        ("argvs", json!([])),
+        ("argvs", json!([[]])),
+        ("name", json!("123")),
+        ("name", json!("a/b")),
+        ("max_running", json!(0)),
+    ] {
+        let mut bad = base.clone();
+        bad[field] = value.clone();
+        assert!(
+            serde_json::from_value::<Request>(bad).is_err(),
+            "{field}: {value}"
+        );
+    }
+}
+
+#[test]
+fn a_sweep_record_round_trips_and_needs_jobs() {
+    let record = SweepRecord::new(
+        "grid".parse().unwrap(),
+        NonZeroU32::new(2).unwrap(),
+        vec![JobId::new(4), JobId::new(5)],
+    )
+    .unwrap();
+    let text = serde_json::to_string(&record).unwrap();
+    assert_eq!(serde_json::from_str::<SweepRecord>(&text).unwrap(), record);
+    assert_eq!(record.jobs(), [JobId::new(4), JobId::new(5)]);
+
+    assert_eq!(
+        SweepRecord::new("grid".parse().unwrap(), NonZeroU32::MIN, Vec::new()),
+        Err(ParseError::EmptySweep)
+    );
+    for bad in [
+        json!({"name": "grid", "max_running": 1, "jobs": []}),
+        json!({"name": "1", "max_running": 1, "jobs": [1]}),
+        json!({"name": "grid", "max_running": 0, "jobs": [1]}),
+        json!({"name": "grid", "max_running": 1, "jobs": [0]}),
+    ] {
+        assert!(
+            serde_json::from_value::<SweepRecord>(bad.clone()).is_err(),
+            "{bad}"
+        );
+    }
 }
 
 #[test]
@@ -388,6 +486,14 @@ fn responses_round_trip() {
     let value = response_round_trip(&Response::Submitted { id });
     assert_eq!(value, json!({"type": "submitted", "id": 5}));
 
+    let value = response_round_trip(&Response::SweepSubmitted {
+        sweep: "grid".parse().unwrap(),
+        ids: vec![id, JobId::new(6)],
+    });
+    assert_eq!(
+        value,
+        json!({"type": "sweep_submitted", "sweep": "grid", "ids": [5, 6]})
+    );
     response_round_trip(&Response::Jobs {
         jobs: vec![record()],
     });
