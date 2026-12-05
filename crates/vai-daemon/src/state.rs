@@ -484,16 +484,25 @@ impl State {
     }
 
     /// Forgets the queued job `id`, which was just submitted and could not be
-    /// stored. Its id is not reused.
+    /// stored. Its id is not reused. A sweep that loses its last job is
+    /// forgotten too, so its name can be submitted again.
     pub(crate) fn withdraw(&mut self, id: JobId) {
-        if self
-            .jobs
-            .get(&id)
-            .is_some_and(|job| job.state() == JobState::Queued)
-        {
-            self.jobs.remove(&id);
-            self.queued.remove(&id);
+        let Some(job) = self.jobs.get(&id) else {
+            return;
+        };
+        if job.state() != JobState::Queued {
+            return;
         }
+        if let (Some(name), Some(index)) = (job.record.sweep(), job.record.index())
+            && let Some(sweep) = self.sweeps.get_mut(name)
+        {
+            sweep.jobs.remove(&index);
+            if sweep.jobs.is_empty() {
+                self.sweeps.remove(name);
+            }
+        }
+        self.jobs.remove(&id);
+        self.queued.remove(&id);
     }
 
     fn check_fits(&self, cpus: NonZeroU32) -> Result<(), StateError> {
