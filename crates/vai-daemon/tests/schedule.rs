@@ -320,7 +320,7 @@ fn listing_puts_stale_jobs_first_and_filters_by_session() {
         let submit = request(1).with_session(session);
         records.push(record_in(JobId::new(id), &submit, job_state, None));
     }
-    let (state, _) = State::restore(cpus(4), [], records, JobId::new(1), 0, |_| true);
+    let (state, _) = State::restore(cpus(4), records, JobId::new(1), 0, |_| true);
 
     let ids = |records: Vec<&JobRecord>| records.iter().map(|r| r.id().get()).collect::<Vec<_>>();
     assert_eq!(ids(state.list(None)), [2, 3, 1]);
@@ -361,7 +361,7 @@ fn restoring_orphans_live_jobs_loses_dead_ones_and_stales_queued_ones() {
         record(5, 1, JobState::Succeeded, None),
     ];
 
-    let (state, changed) = State::restore(cpus(4), [], records, JobId::new(3), 9, |process| {
+    let (state, changed) = State::restore(cpus(4), records, JobId::new(3), 9, |process| {
         *process == alive
     });
 
@@ -390,7 +390,7 @@ fn restoring_orphans_live_jobs_loses_dead_ones_and_stales_queued_ones() {
 fn a_fresh_job_waits_for_an_orphan_and_starts_once_it_is_lost() {
     let orphan = process(10, 1);
     let records = [record(1, 4, JobState::Running, Some(orphan))];
-    let (mut state, _) = State::restore(cpus(4), [], records, JobId::new(2), 0, |_| true);
+    let (mut state, _) = State::restore(cpus(4), records, JobId::new(2), 0, |_| true);
     let fresh = submit(&mut state, 4).unwrap();
     assert_eq!(fresh, JobId::new(2));
 
@@ -406,7 +406,7 @@ fn a_fresh_job_waits_for_an_orphan_and_starts_once_it_is_lost() {
 #[test]
 fn orphans_over_a_smaller_budget_block_everything_until_they_end() {
     let records = [record(1, 8, JobState::Running, Some(process(10, 1)))];
-    let (mut state, _) = State::restore(cpus(4), [], records, JobId::new(2), 0, |_| true);
+    let (mut state, _) = State::restore(cpus(4), records, JobId::new(2), 0, |_| true);
     assert_eq!(state.free_cpus(), 0);
     submit(&mut state, 1).unwrap();
     assert!(schedule(&mut state).is_empty());
@@ -419,7 +419,7 @@ fn orphans_over_a_smaller_budget_block_everything_until_they_end() {
 #[test]
 fn a_stale_job_is_queued_again_with_its_new_environment() {
     let records = [record(1, 2, JobState::Queued, None)];
-    let (mut state, _) = State::restore(cpus(4), [], records, JobId::new(2), 0, |_| true);
+    let (mut state, _) = State::restore(cpus(4), records, JobId::new(2), 0, |_| true);
     let id = JobId::new(1);
     let env = BTreeMap::from([("B".to_owned(), "2".to_owned())]);
 
@@ -440,7 +440,7 @@ fn a_stale_job_is_queued_again_with_its_new_environment() {
 #[test]
 fn a_stale_job_larger_than_a_shrunk_budget_cannot_be_resubmitted() {
     let records = [record(1, 8, JobState::Queued, None)];
-    let (mut state, _) = State::restore(cpus(4), [], records, JobId::new(2), 0, |_| true);
+    let (mut state, _) = State::restore(cpus(4), records, JobId::new(2), 0, |_| true);
     assert_eq!(
         state.resubmit(JobId::new(1), BTreeMap::new(), None),
         Err(StateError::TooLarge {
@@ -480,7 +480,7 @@ fn record_in(
 fn a_running_record_without_a_process_is_lost() {
     let records = [record(1, 2, JobState::Running, None)];
 
-    let (state, changed) = State::restore(cpus(4), [], records, JobId::new(2), 9, |_| true);
+    let (state, changed) = State::restore(cpus(4), records, JobId::new(2), 9, |_| true);
 
     assert_eq!(job_state(&state, JobId::new(1)), JobState::Lost);
     assert_eq!(changed, [JobId::new(1)]);
@@ -495,7 +495,7 @@ fn restoring_the_same_job_twice_reserves_its_cpus_once() {
         record(1, 3, JobState::Running, Some(orphan)),
     ];
 
-    let (state, _) = State::restore(cpus(4), [], records, JobId::new(2), 0, |_| true);
+    let (state, _) = State::restore(cpus(4), records, JobId::new(2), 0, |_| true);
 
     assert_eq!(state.jobs().count(), 1);
     assert_eq!(state.free_cpus(), 1);
@@ -505,14 +505,14 @@ fn restoring_the_same_job_twice_reserves_its_cpus_once() {
 fn ids_are_never_reused_even_when_the_stored_next_id_is_behind() {
     let records = [5, 2].map(|id| record(id, 1, JobState::Succeeded, None));
 
-    let (mut state, _) = State::restore(cpus(4), [], records, JobId::new(1), 0, |_| true);
+    let (mut state, _) = State::restore(cpus(4), records, JobId::new(1), 0, |_| true);
 
     assert_eq!(submit(&mut state, 1), Ok(JobId::new(6)));
 }
 
 #[test]
 fn the_last_id_is_never_handed_out() {
-    let (mut state, _) = State::restore(cpus(4), [], [], JobId::new(u64::MAX), 0, |_| true);
+    let (mut state, _) = State::restore(cpus(4), [], JobId::new(u64::MAX), 0, |_| true);
 
     assert_eq!(submit(&mut state, 1), Err(StateError::IdsExhausted));
     assert_eq!(state.jobs().count(), 0);
@@ -524,7 +524,7 @@ fn resubmitting_is_refused_before_anything_changes_when_a_job_no_longer_fits() {
         record(1, 1, JobState::Stale, None),
         record(2, 8, JobState::Stale, None),
     ];
-    let (state, _) = State::restore(cpus(4), [], records, JobId::new(3), 0, |_| true);
+    let (state, _) = State::restore(cpus(4), records, JobId::new(3), 0, |_| true);
 
     assert_eq!(state.check_resubmit(JobId::new(1)), Ok(()));
     assert_eq!(
@@ -543,67 +543,24 @@ fn name(text: &str) -> SweepName {
     text.parse().unwrap()
 }
 
-fn submit_sweep(state: &mut State, sweep: &str, max: u32, jobs: usize) -> Vec<JobId> {
+fn submit_sweep(state: &mut State, sweep: &str, jobs: usize) -> Vec<JobId> {
     let submits = vec![request(1); jobs];
-    state
-        .submit_sweep(&name(sweep), cpus(max), &submits, 0)
-        .unwrap()
+    state.submit_sweep(&name(sweep), &submits, 0).unwrap()
 }
 
 #[test]
-fn a_sweep_runs_at_most_max_running_jobs_at_once() {
-    let mut state = state(4);
-    let ids = submit_sweep(&mut state, "grid", 2, 5);
-
-    assert_eq!(started(&mut state), [1, 2]);
-    assert!(schedule(&mut state).is_empty(), "the cap holds");
-    assert_eq!(state.free_cpus(), 2);
-
-    state
-        .finish(ids[0], End::Succeeded, Some(Exit::Code(0)), None, 1)
-        .unwrap();
-    assert_eq!(started(&mut state), [3]);
-    assert!(schedule(&mut state).is_empty());
-}
-
-#[test]
-fn a_capped_sweep_does_not_block_later_jobs() {
-    let mut state = state(4);
-    submit_sweep(&mut state, "grid", 1, 3);
+fn sweep_jobs_are_scheduled_like_any_other_jobs() {
+    let mut state = state(2);
+    submit_sweep(&mut state, "grid", 3);
     let other = submit(&mut state, 1).unwrap();
 
-    assert_eq!(started(&mut state), [1, other.get()]);
-}
-
-#[test]
-fn cancelling_a_running_sweep_job_frees_its_slot_once_it_ends() {
-    let mut state = state(4);
-    let ids = submit_sweep(&mut state, "grid", 1, 2);
-    assert_eq!(started(&mut state), [1]);
-
-    assert!(matches!(
-        state.cancel(ids[0], 1),
-        Ok(Cancellation::Signal(_))
-    ));
-    assert!(
-        schedule(&mut state).is_empty(),
-        "the slot is held until it ends"
-    );
-
-    state.finish(ids[0], End::Cancelled, None, None, 2).unwrap();
-    assert_eq!(started(&mut state), [2]);
-}
-
-#[test]
-fn cancelling_a_queued_sweep_job_does_not_change_the_cap() {
-    let mut state = state(4);
-    let ids = submit_sweep(&mut state, "grid", 1, 3);
-    assert_eq!(started(&mut state), [1]);
-    state.cancel(ids[1], 1).unwrap();
+    assert_eq!(started(&mut state), [1, 2]);
+    assert!(schedule(&mut state).is_empty());
     state
-        .finish(ids[0], End::Succeeded, Some(Exit::Code(0)), None, 2)
+        .finish(JobId::new(1), End::Succeeded, Some(Exit::Code(0)), None, 1)
         .unwrap();
     assert_eq!(started(&mut state), [3]);
+    assert_eq!(other, JobId::new(4));
 }
 
 #[test]
@@ -611,7 +568,7 @@ fn a_sweep_job_larger_than_the_budget_is_refused_and_nothing_is_queued() {
     let mut state = state(2);
     let submits = [request(1), request(3)];
     assert_eq!(
-        state.submit_sweep(&name("grid"), cpus(1), &submits, 0),
+        state.submit_sweep(&name("grid"), &submits, 0),
         Err(StateError::TooLarge {
             cpus: cpus(3),
             capacity: cpus(2)
@@ -625,12 +582,12 @@ fn a_sweep_job_larger_than_the_budget_is_refused_and_nothing_is_queued() {
 fn a_sweep_needs_a_new_name_and_at_least_one_job() {
     let mut state = state(2);
     assert_eq!(
-        state.submit_sweep(&name("grid"), cpus(1), &[], 0),
+        state.submit_sweep(&name("grid"), &[], 0),
         Err(StateError::EmptySweep)
     );
-    submit_sweep(&mut state, "grid", 1, 1);
+    submit_sweep(&mut state, "grid", 1);
     assert_eq!(
-        state.submit_sweep(&name("grid"), cpus(1), &[request(1)], 0),
+        state.submit_sweep(&name("grid"), &[request(1)], 0),
         Err(StateError::SweepExists(name("grid")))
     );
 }
@@ -638,7 +595,7 @@ fn a_sweep_needs_a_new_name_and_at_least_one_job() {
 #[test]
 fn sweep_targets_resolve_by_index_from_zero() {
     let mut state = state(4);
-    let ids = submit_sweep(&mut state, "grid", 2, 3);
+    let ids = submit_sweep(&mut state, "grid", 3);
     let single = submit(&mut state, 1).unwrap();
 
     let record = state.job(ids[1]).unwrap().record();
@@ -664,70 +621,19 @@ fn sweep_record(id: u64, index: usize, job_state: JobState, process: Option<Proc
 }
 
 #[test]
-fn restoring_counts_an_orphaned_sweep_job_against_the_cap() {
+fn restoring_rebuilds_a_sweep_from_its_jobs_records() {
     let records = [
         sweep_record(1, 0, JobState::Running, Some(process(10, 1))),
         sweep_record(2, 1, JobState::Stale, None),
-        sweep_record(3, 2, JobState::Stale, None),
     ];
-    let sweeps = [(name("grid"), cpus(1))];
-    let (mut state, _) = State::restore(cpus(4), sweeps, records, JobId::new(4), 0, |_| true);
-    assert_eq!(job_state(&state, JobId::new(1)), JobState::Orphaned);
+    let (state, _) = State::restore(cpus(4), records, JobId::new(3), 0, |_| true);
 
-    state
-        .resubmit(JobId::new(2), BTreeMap::new(), None)
-        .unwrap();
-    state
-        .resubmit(JobId::new(3), BTreeMap::new(), None)
-        .unwrap();
-    assert!(
-        schedule(&mut state).is_empty(),
-        "the orphan holds the only slot"
-    );
-
-    state
-        .finish(JobId::new(1), End::Lost, None, None, 1)
-        .unwrap();
-    assert_eq!(started(&mut state), [2]);
+    let grid = Target::Sweep(name("grid"));
+    assert_eq!(state.resolve(&grid), Ok(vec![JobId::new(1), JobId::new(2)]));
     assert_eq!(
-        state.resolve(&Target::Sweep(name("grid"))).unwrap().len(),
-        3
+        state.resolve(&"grid.1".parse().unwrap()),
+        Ok(vec![JobId::new(2)])
     );
-}
-
-#[test]
-fn restoring_a_sweep_without_a_stored_cap_leaves_it_uncapped() {
-    let records = [
-        sweep_record(1, 0, JobState::Stale, None),
-        sweep_record(2, 1, JobState::Stale, None),
-    ];
-    let (mut state, _) = State::restore(cpus(4), [], records, JobId::new(3), 0, |_| true);
-    state
-        .resubmit(JobId::new(1), BTreeMap::new(), None)
-        .unwrap();
-    state
-        .resubmit(JobId::new(2), BTreeMap::new(), None)
-        .unwrap();
-    assert_eq!(started(&mut state), [1, 2]);
-}
-
-#[test]
-fn restoring_the_same_sweep_job_twice_counts_it_once() {
-    let records = [
-        sweep_record(1, 0, JobState::Running, Some(process(10, 1))),
-        sweep_record(1, 0, JobState::Running, Some(process(10, 1))),
-        sweep_record(2, 1, JobState::Stale, None),
-    ];
-    let sweeps = [(name("grid"), cpus(1))];
-    let (mut state, _) = State::restore(cpus(4), sweeps, records, JobId::new(3), 0, |_| true);
-    state
-        .resubmit(JobId::new(2), BTreeMap::new(), None)
-        .unwrap();
-
-    state
-        .finish(JobId::new(1), End::Lost, None, None, 1)
-        .unwrap();
-    assert_eq!(started(&mut state), [2]);
 }
 
 // Cleaning
@@ -788,7 +694,6 @@ fn stale_and_orphaned_jobs_are_not_finished() {
     let lost = record(3, 1, JobState::Running, Some(process(11, 1)));
     let (state, _) = State::restore(
         cpus(4),
-        [],
         [queued, running, lost],
         JobId::new(4),
         100,
@@ -820,7 +725,7 @@ fn older_than_compares_with_the_end_time() {
 #[test]
 fn forgetting_the_last_job_of_a_sweep_forgets_the_sweep() {
     let mut state = state(4);
-    let ids = submit_sweep(&mut state, "grid", 2, 2);
+    let ids = submit_sweep(&mut state, "grid", 2);
     started(&mut state);
     for id in &ids {
         state

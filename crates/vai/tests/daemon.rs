@@ -344,9 +344,9 @@ const THREE_JOBS: &str = concat!(
 );
 
 #[test]
-fn a_sweep_runs_its_jobs_under_its_cap_and_answers_to_its_targets() {
+fn a_sweep_runs_its_jobs_and_answers_to_its_targets() {
     let home = Home::new();
-    let output = home.submit_sweep(&["grid", "--max-running", "1", "--json"], THREE_JOBS);
+    let output = home.submit_sweep(&["grid", "--json"], THREE_JOBS);
     assert!(output.status.success());
     let submitted: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(
@@ -354,16 +354,12 @@ fn a_sweep_runs_its_jobs_under_its_cap_and_answers_to_its_targets() {
         serde_json::json!({"sweep": "grid", "ids": [1, 2, 3]})
     );
 
-    let mut most_running = 0;
     home.until("the sweep to finish", || {
         let jobs = home.json(&["ps", "grid", "--json"]);
         let jobs = jobs.as_array().unwrap();
         assert_eq!(jobs.len(), 3);
-        let running = jobs.iter().filter(|job| job["state"] == "running").count();
-        most_running = most_running.max(running);
         jobs.iter().all(|job| job["state"] == "succeeded")
     });
-    assert_eq!(most_running, 1, "the cap holds, and the sweep does run");
     assert_eq!(
         home.ok(&["wait", "grid"]),
         "1 succeeded\n2 succeeded\n3 succeeded\n"
@@ -385,10 +381,7 @@ fn a_sweep_runs_its_jobs_under_its_cap_and_answers_to_its_targets() {
         table.contains("grid.0") && table.contains("grid.2"),
         "{table}"
     );
-    let record = std::fs::read(home.state().join("sweeps/grid.json")).unwrap();
-    let record: Value = serde_json::from_slice(&record).unwrap();
-    assert_eq!(record["jobs"], serde_json::json!([1, 2, 3]));
-    assert_eq!(record["max_running"], 1);
+    assert!(!home.state().join("sweeps").exists());
 }
 
 #[test]
@@ -420,10 +413,8 @@ fn cleaning_a_whole_sweep_frees_its_name() {
     let home = Home::new();
     home.submit_sweep(&["grid"], "[\"true\"]\n[\"true\"]\n");
     home.ok(&["wait", "grid"]);
-    let file = home.state().join("sweeps/grid.json");
 
     home.ok(&["clean", "grid.0"]);
-    assert!(file.exists(), "the sweep still has a job");
     assert_failure(
         &home.submit_sweep(&["grid"], "[\"true\"]\n"),
         1,
@@ -431,7 +422,6 @@ fn cleaning_a_whole_sweep_frees_its_name() {
     );
 
     home.ok(&["clean", "grid"]);
-    assert!(!file.exists());
     let output = home.submit_sweep(&["grid"], "[\"true\"]\n");
     assert_eq!(String::from_utf8_lossy(&output.stdout), "3\n");
 }
@@ -440,7 +430,7 @@ fn cleaning_a_whole_sweep_frees_its_name() {
 fn a_sweep_job_can_be_cancelled_by_its_target() {
     let home = Home::new();
     home.submit_sweep(
-        &["grid", "--max-running", "1"],
+        &["grid"],
         "[\"sleep\", \"30\"]\n[\"sleep\", \"30\"]\n[\"sleep\", \"30\"]\n",
     );
     home.until("the first job to run", || home.state_of(1) == "running");
@@ -448,7 +438,7 @@ fn a_sweep_job_can_be_cancelled_by_its_target() {
     assert_eq!(home.ok(&["cancel", "grid.2"]), "3\n");
 
     assert_eq!(home.state_of(3), "cancelled");
-    assert_eq!(home.state_of(2), "queued", "the cap keeps it waiting");
+    assert_ne!(home.state_of(1), "cancelled", "only that job is cancelled");
     home.ok(&["cancel", "grid"]);
 }
 
@@ -482,13 +472,12 @@ fn a_bad_sweep_submits_nothing() {
 }
 
 #[test]
-fn a_sweep_keeps_its_cap_across_a_daemon_crash() {
+fn a_sweep_survives_a_daemon_crash_without_a_file_of_its_own() {
     let home = Home::new();
-    home.submit_sweep(
-        &["grid", "--max-running", "1"],
-        "[\"sleep\", \"30\"]\n[\"echo\", \"one\"]\n[\"echo\", \"two\"]\n",
-    );
-    home.until("the first job to run", || home.state_of(1) == "running");
+    home.submit_sweep(&["grid"], "[\"sleep\", \"30\"]\n[\"true\"]\n[\"true\"]\n");
+    home.until("the sweep's jobs to start", || {
+        home.state_of(1) == "running" && home.state_of(3) == "succeeded"
+    });
     let lock = std::fs::read_to_string(home.state().join("daemon.lock")).unwrap();
     let killed = Command::new("kill")
         .args(["-KILL", lock.trim()])
@@ -498,18 +487,19 @@ fn a_sweep_keeps_its_cap_across_a_daemon_crash() {
 
     // The next client starts a new daemon.
     assert_eq!(home.state_of(1), "orphaned");
-    assert_eq!(home.state_of(2), "stale");
-    assert_eq!(home.state_of(3), "stale");
-
-    assert_eq!(home.ok(&["resubmit", "grid.1", "grid.2"]), "2\n3\n");
-    std::thread::sleep(Duration::from_millis(500));
-    assert_eq!(
-        (home.state_of(2), home.state_of(3)),
-        ("queued".to_owned(), "queued".to_owned()),
-        "the orphan holds the sweep's only slot"
+    let table = home.ok(&["ps", "grid"]);
+    assert!(
+        table.contains("grid.0") && table.contains("grid.2"),
+        "{table}"
+    );
+    assert_eq!(home.json(&["show", "grid.1"])["id"], 2);
+    assert!(!home.state().join("sweeps").exists());
+    assert_failure(
+        &home.submit_sweep(&["grid"], "[\"true\"]\n"),
+        1,
+        "there is a sweep named `grid` already",
     );
     home.ok(&["cancel", "1"]);
-    assert_eq!(home.ok(&["wait", "2", "3"]), "2 succeeded\n3 succeeded\n");
 }
 
 #[test]

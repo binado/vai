@@ -310,7 +310,7 @@ fn daemon_subcommand_arguments_are_checked() {
         &["submit", "echo"],
         &["submit", "--cpus", "0", "--", "true"],
         &["submit", "--threads", "0", "--", "true"],
-        &["submit", "--max-running", "2", "--", "true"],
+        &["submit", "--sweep", "x", "--max-running", "2"],
         &["submit", "--sweep", "a/b"],
         &["submit", "--sweep", "123"],
         &["submit", "--sweep", "grid", "--", "true"],

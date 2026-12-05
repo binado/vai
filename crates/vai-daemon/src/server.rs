@@ -20,7 +20,7 @@ use tokio::task::JoinHandle;
 use vai_proto::{
     Cancel, Clean, Handshake, JobId, JobRecord, JobState, LogRange, LogStream, Logs, Pause,
     Process, Request, RequestError, Response, Resubmit, Resume, Show, Shutdown, Status, Submit,
-    SubmitSweep, SweepRecord, Target, Wait,
+    SubmitSweep, Target, Wait,
 };
 
 use crate::environment::job_env;
@@ -161,13 +161,9 @@ pub async fn run(paths: Paths, config: Config) -> Result<(), DaemonError> {
         eprintln!("vai: skipping a stored file: {skipped}");
     }
     let next_id = store.next_id()?;
-    let (records, sweeps) = scan.into_parts();
     let (state, changed) = State::restore(
         config.cpus,
-        sweeps
-            .iter()
-            .map(|sweep| (sweep.name().clone(), sweep.max_running())),
-        records,
+        scan.records().iter().cloned(),
         next_id,
         now_ms(),
         process::alive,
@@ -593,26 +589,13 @@ impl Daemon {
 
     fn submit_sweep(&self, sweep: &SubmitSweep) -> Result<Response, RequestError> {
         let mut shared = self.lock();
-        let ids = shared.state.submit_sweep(
-            sweep.name(),
-            sweep.max_running(),
-            &sweep.submits(),
-            now_ms(),
-        )?;
-        // The jobs go to disk before the sweep file: a crash in between leaves
-        // jobs that name a sweep with no file, which restore runs uncapped,
-        // whereas a sweep file ahead of its jobs would reserve the name for
-        // nothing.
+        let ids = shared
+            .state
+            .submit_sweep(sweep.name(), &sweep.submits(), now_ms())?;
         let stored = shared
             .store
             .set_next_id(shared.state.next_id())
-            .and_then(|()| ids.iter().try_for_each(|id| shared.persist(*id)))
-            .and_then(|()| {
-                let record =
-                    SweepRecord::new(sweep.name().clone(), sweep.max_running(), ids.clone())
-                        .expect("a sweep has jobs");
-                shared.store.write_sweep(&record)
-            });
+            .and_then(|()| ids.iter().try_for_each(|id| shared.persist(*id)));
         if let Err(error) = stored {
             for id in &ids {
                 shared.state.withdraw(*id);
@@ -620,7 +603,6 @@ impl Daemon {
                 // second job of the same index after a restart.
                 let _ = shared.store.remove(*id);
             }
-            let _ = shared.store.remove_sweep(sweep.name());
             return Err(RequestError::Internal {
                 message: error.to_string(),
             });
@@ -803,19 +785,9 @@ impl Daemon {
                     .filter(|id| old_enough.contains(id))
                     .collect()
             };
-            let sweeps = shared.state.forget(&ids)?;
+            shared.state.forget(&ids)?;
             for id in &ids {
                 shared.watches.remove(id);
-            }
-            // Under the lock, so a new sweep of the same name cannot have
-            // written its file yet.
-            for name in &sweeps {
-                shared
-                    .store
-                    .remove_sweep(name)
-                    .map_err(|error| RequestError::Internal {
-                        message: error.to_string(),
-                    })?;
             }
             (ids, shared.store.clone())
         };

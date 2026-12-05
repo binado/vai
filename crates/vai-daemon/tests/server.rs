@@ -763,9 +763,9 @@ async fn a_queued_job_has_set_no_variables() {
 async fn a_sweep_that_cannot_be_stored_leaves_nothing_on_disk() {
     let (dir, paths) = temp();
     let daemon = start_in(dir, paths, 1).await;
-    // A file where the sweeps directory goes makes writing the sweep fail
-    // after its jobs were written.
-    let blocker = daemon.paths.root().join("sweeps");
+    // A file where the second job's directory goes makes storing it fail
+    // after the first job was written.
+    let blocker = daemon.paths.job(JobId::new(2));
     std::fs::write(&blocker, "").unwrap();
     let sweep = |name: &str| {
         let argvs = vec![Argv::new(vec!["true".to_owned()]).unwrap(); 2];
@@ -789,8 +789,15 @@ async fn a_sweep_that_cannot_be_stored_leaves_nothing_on_disk() {
         ),
         "{response:?}"
     );
-    let left: Vec<_> = std::fs::read_dir(daemon.paths.jobs()).unwrap().collect();
-    assert!(left.is_empty(), "{left:?}");
+    let left: Vec<_> = std::fs::read_dir(daemon.paths.jobs())
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    assert_eq!(
+        left,
+        std::slice::from_ref(&blocker),
+        "the first job was deleted"
+    );
 
     std::fs::remove_file(&blocker).unwrap();
     let Response::SweepSubmitted { ids, .. } = daemon.request(sweep("grid")).await else {

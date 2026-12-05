@@ -3,7 +3,6 @@
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom, Write};
-use std::num::NonZeroU32;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -110,10 +109,6 @@ fn submit_sweep(args: &jobs::Submit, name: &SweepName) -> Result<Exit, Error> {
         .with_env(env)
         .with_cpus(args.cpus)
         .with_threads(args.threads);
-    if let Some(max_running) = args.max_running {
-        let max_running = u32::try_from(max_running.get()).unwrap_or(u32::MAX);
-        sweep = sweep.with_max_running(NonZeroU32::new(max_running).expect("not zero"));
-    }
     if let Some(label) = &args.label {
         sweep = sweep.with_label(label);
     }

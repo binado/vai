@@ -2,7 +2,7 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use thiserror::Error;
-use vai_proto::{JobId, SweepName};
+use vai_proto::JobId;
 
 /// Where the daemon keeps its files: `$XDG_STATE_HOME/vai`, or
 /// `~/.local/state/vai`.
@@ -107,10 +107,5 @@ impl Paths {
     /// The standard error of job `id`.
     pub fn stderr(&self, id: JobId) -> PathBuf {
         self.job(id).join("stderr.log")
-    }
-
-    /// The record of sweep `name`.
-    pub fn sweep(&self, name: &SweepName) -> PathBuf {
-        self.root.join("sweeps").join(format!("{name}.json"))
     }
 }

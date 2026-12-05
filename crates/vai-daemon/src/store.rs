@@ -4,7 +4,7 @@ use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 
 use thiserror::Error;
-use vai_proto::{JobId, JobRecord, SweepName, SweepRecord};
+use vai_proto::{JobId, JobRecord};
 
 use crate::Paths;
 
@@ -44,7 +44,6 @@ pub enum StoreError {
 #[derive(Debug, Default)]
 pub struct Scan {
     records: Vec<JobRecord>,
-    sweeps: Vec<SweepRecord>,
     skipped: Vec<StoreError>,
 }
 
@@ -52,16 +51,6 @@ impl Scan {
     /// The records that could be read, by id.
     pub fn records(&self) -> &[JobRecord] {
         &self.records
-    }
-
-    /// The sweeps read.
-    pub fn sweeps(&self) -> &[SweepRecord] {
-        &self.sweeps
-    }
-
-    /// Takes the job records and the sweeps out.
-    pub fn into_parts(self) -> (Vec<JobRecord>, Vec<SweepRecord>) {
-        (self.records, self.sweeps)
     }
 
     /// The job directories whose record could not be read.
@@ -111,25 +100,6 @@ impl Store {
         let mut bytes = serde_json::to_vec_pretty(record).expect("records serialize");
         bytes.push(b'\n');
         replace(&self.paths.meta(record.id()), &bytes)
-    }
-
-    /// Writes `sweep` to `sweeps/<name>.json`, replacing the file atomically.
-    ///
-    /// # Errors
-    ///
-    /// [`StoreError::Io`].
-    pub fn write_sweep(&self, sweep: &SweepRecord) -> Result<(), StoreError> {
-        let path = self.paths.sweep(sweep.name());
-        if let Some(dir) = path.parent() {
-            DirBuilder::new()
-                .recursive(true)
-                .mode(0o700)
-                .create(dir)
-                .map_err(io_error(dir))?;
-        }
-        let mut bytes = serde_json::to_vec_pretty(sweep).expect("sweeps serialize");
-        bytes.push(b'\n');
-        replace(&path, &bytes)
     }
 
     /// The id the next job gets: 1 when none was stored.
@@ -184,57 +154,7 @@ impl Store {
             }
         }
         scan.records.sort_by_key(JobRecord::id);
-        self.scan_sweeps(&mut scan)?;
         Ok(scan)
-    }
-
-    fn scan_sweeps(&self, scan: &mut Scan) -> Result<(), StoreError> {
-        let dir = self.paths.root().join("sweeps");
-        let entries = match fs::read_dir(&dir) {
-            Ok(entries) => entries,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-            Err(error) => return Err(io_error(&dir)(error)),
-        };
-        for entry in entries {
-            let path = entry.map_err(io_error(&dir))?.path();
-            let Some(name) = path
-                .file_name()
-                .and_then(|name| name.to_str())
-                .and_then(|name| name.strip_suffix(".json"))
-                .and_then(|name| name.parse::<SweepName>().ok())
-            else {
-                continue;
-            };
-            match self.read_sweep(&name) {
-                Ok(sweep) => scan.sweeps.push(sweep),
-                Err(error) => scan.skipped.push(error),
-            }
-        }
-        scan.sweeps.sort_by(|a, b| a.name().cmp(b.name()));
-        Ok(())
-    }
-
-    /// Reads the sweep `name`.
-    ///
-    /// # Errors
-    ///
-    /// [`StoreError::Io`], or [`StoreError::Corrupt`] when it is not a record
-    /// of that sweep.
-    pub fn read_sweep(&self, name: &SweepName) -> Result<SweepRecord, StoreError> {
-        let path = self.paths.sweep(name);
-        let bytes = fs::read(&path).map_err(io_error(&path))?;
-        let sweep: SweepRecord =
-            serde_json::from_slice(&bytes).map_err(|error| StoreError::Corrupt {
-                path: path.clone(),
-                message: error.to_string(),
-            })?;
-        if sweep.name() != name {
-            return Err(StoreError::Corrupt {
-                path,
-                message: format!("it records sweep {}", sweep.name()),
-            });
-        }
-        Ok(sweep)
     }
 
     /// Reads job `id`'s record.
@@ -281,23 +201,6 @@ impl Store {
             }
         }
         Ok(())
-    }
-
-    /// Deletes the sweep file of `name`; one that is already gone is not an
-    /// error.
-    ///
-    /// # Errors
-    ///
-    /// [`StoreError::Io`].
-    pub fn remove_sweep(&self, name: &SweepName) -> Result<(), StoreError> {
-        let path = self.paths.sweep(name);
-        match fs::remove_file(&path) {
-            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(StoreError::Io {
-                path,
-                source: error,
-            }),
-            _ => Ok(()),
-        }
     }
 
     /// Opens job `id`'s standard output and standard error for appending,

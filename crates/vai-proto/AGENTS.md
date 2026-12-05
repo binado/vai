@@ -14,12 +14,12 @@ on `serde` and `thiserror`: no tokio, no I/O, no CLI crates. `#![forbid(unsafe_c
   `is_final()` and `holds_reservation()`.
 - **`Target`** — `Job(JobId)`, `SweepJob(SweepJob)` or `Sweep(SweepName)`, written
   `<id>`, `<sweep>.<index>`, `<sweep>`; serialized as that string.
-- **`SweepName`** — ASCII letters, digits, `-`, `_`, not only digits: it is a file
-  name (`sweeps/<name>.json`) and never parses as a job id.
+- **`SweepName`** — ASCII letters, digits, `-`, `_`, not only digits, so it never
+  parses as a job id.
 - **`Threads`** — `Auto` (default), `Count(NonZeroU32)`, `Off`; written `auto|N|off`.
 - **`Handshake`**, **`PROTOCOL_VERSION`** — `check(client_version)` compares only the
   protocol, never the releases; `VersionMismatch` says to run `vai daemon restart`.
-- **`Request`** — internally tagged on `"type"`: `Submit`, `SubmitSweep` (a name, `max_running`, one `Argv` per job and the settings they share; never empty, checked when read; `submits()` gives one `Submit` each), `Status`, `Wait`,
+- **`Request`** — internally tagged on `"type"`: `Submit`, `SubmitSweep` (a name, one `Argv` per job and the settings they share; never empty, checked when read; `submits()` gives one `Submit` each), `Status`, `Wait`,
   `Cancel`, `Resubmit`, `Show`, `Logs` (`LogStream`, `LogRange::Tail|Offset`), `Clean` and
   `Shutdown`, each a struct with private fields, a constructor, `with_*` builders and
   accessors. `Wait`'s timeout travels as `timeout_ms`.
@@ -38,7 +38,6 @@ on `serde` and `thiserror`: no tokio, no I/O, no CLI crates. `#![forbid(unsafe_c
   microseconds) is set with `end_with_usage`, only for a spawned job that ended
   succeeded, failed or cancelled. It never holds the submitted environment, only
   `env_set`, the variables vai set, recorded by `record_spawn` (empty before the spawn).
-- **`SweepRecord`** — `sweeps/<name>.json`: name, `max_running` and the job ids in index order (never empty, checked when read). It holds no environment.
 - **`Provenance`**, **`EnvEntry`**, **`GitRecord`** — what the client captures at
   submit time, carried by `Submit` and `Resubmit` (optional) and kept in
   `JobRecord::provenance`. `EnvEntry` is `Value` or `Sha256` (64 lowercase hex digits,
