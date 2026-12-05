@@ -226,10 +226,8 @@ fn bad_arguments_are_errors_and_the_server_keeps_answering() {
         ("nonesuch", json!({})),
     ] {
         let answer = session.raw_tool(name, arguments.clone());
-        assert_eq!(
-            answer["error"]["code"], -32602,
-            "{name} {arguments}: {answer}"
-        );
+        let rejected = answer["error"].is_object() || answer["result"]["isError"] == true;
+        assert!(rejected, "{name} {arguments}: {answer}");
     }
     let answer = session.request("nonesuch/method", json!({}));
     assert_eq!(answer["error"]["code"], -32601);

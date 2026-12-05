@@ -119,7 +119,7 @@ Each `vai mcp` process creates its own session id and tags every job it submits 
 - `wait`: `targets` and a required `timeout_secs`, capped at 300. Returns `{"jobs", "timed_out"}`; jobs still running stay `running`. If the daemon dies meanwhile, it is restarted and the wait goes on.
 - `cancel`: `targets`.
 
-Malformed arguments are JSON-RPC errors; the daemon's refusals (an unknown id, a job too large) are tool results with `isError` set.
+Malformed arguments are rejected as errors, and the daemon's refusals (an unknown id, a job too large) are tool results with `isError` set.
 
 ## Caveats
 

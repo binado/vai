@@ -1,13 +1,20 @@
-//! `vai mcp`: a Model Context Protocol server on standard input and output.
+//! `vai mcp`: a Model Context Protocol server on standard input and output,
+//! built on the official `rmcp` SDK.
 //!
-//! One JSON-RPC message per line, answered one at a time. Each tool is a
-//! request to the daemon, tagged with the session this process created.
+//! Each tool is a request to the daemon, tagged with the session this process
+//! created. The daemon client is blocking, so every call runs on a blocking
+//! thread.
 
-use std::io::{self, BufRead, Write};
 use std::path::PathBuf;
 use std::process;
+use std::str::FromStr;
+use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use rmcp::handler::server::wrapper::Parameters;
+use rmcp::model::{CallToolResult, ContentBlock};
+use rmcp::transport::stdio;
+use rmcp::{ErrorData, ServerHandler, ServiceExt, schemars, tool, tool_handler, tool_router};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use vai_daemon::Paths;
@@ -21,24 +28,13 @@ use crate::commands::{environment, shown};
 use crate::error::Error;
 use crate::execute::Exit;
 
-/// The protocol revision this server speaks.
-const PROTOCOL: &str = "2025-06-18";
-
-/// Revisions a client may ask for; any other gets [`PROTOCOL`].
-const ACCEPTED: [&str; 3] = ["2025-03-26", "2025-06-18", "2024-11-05"];
-
 /// The longest a `wait` blocks, whatever the caller asks for.
 const MAX_WAIT_SECS: u64 = 300;
 
 /// Lines of a log a call returns unless the caller says otherwise.
 const DEFAULT_TAIL: u64 = 50;
 
-const PARSE_ERROR: i64 = -32700;
-const INVALID_REQUEST: i64 = -32600;
-const METHOD_NOT_FOUND: i64 = -32601;
-const INVALID_PARAMS: i64 = -32602;
-
-/// Why a tool call failed: a protocol error, or a result flagged as an error.
+/// Why a tool call failed: bad arguments, or the daemon's answer.
 enum Failure {
     Params(String),
     Tool(String),
@@ -50,72 +46,83 @@ impl From<Error> for Failure {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct SubmitArgs {
+    /// Program and arguments; run directly, not through a shell.
     argv: Vec<String>,
+    /// Directory to run in; defaults to the server's.
     cwd: Option<PathBuf>,
-    cpus: Option<std::num::NonZeroU32>,
-    threads: Option<Threads>,
+    /// CPUs to reserve; default 1.
+    cpus: Option<u32>,
+    /// `auto` (default), a number, or `off`.
+    threads: Option<String>,
     label: Option<String>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct StatusArgs {
-    target: Option<Target>,
+    /// A job id such as `12`; default: every job of the session.
+    target: Option<String>,
+    /// Jobs of every session, not only this one's.
     #[serde(default)]
     all: bool,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct ShowArgs {
-    target: Target,
+    /// A job id such as `12`.
+    target: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct LogsArgs {
-    target: Target,
+    /// A job id such as `12`.
+    target: String,
+    /// Read standard error instead of standard output.
     #[serde(default)]
     stderr: bool,
+    /// The last N lines; default 50. Not with `offset`.
     tail: Option<u64>,
+    /// Everything from this byte on, such as a previous `next_offset`.
     offset: Option<u64>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct WaitArgs {
-    targets: Vec<Target>,
+    /// Job ids such as `["12"]`.
+    targets: Vec<String>,
+    /// Seconds to wait at most, capped at 300.
     timeout_secs: u64,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct CancelArgs {
-    targets: Vec<Target>,
+    /// Job ids such as `["12"]`.
+    targets: Vec<String>,
 }
 
 /// Serves MCP on standard input until it closes.
 pub fn serve() -> Result<Exit, Error> {
-    let server = Server {
-        paths: Paths::from_env()?,
-        session: new_session(),
-    };
-    let mut out = io::stdout().lock();
-    for line in io::stdin().lock().lines() {
-        let line = line.map_err(Error::ReadStdin)?;
-        if line.trim().is_empty() {
-            continue;
-        }
-        if let Some(answer) = server.handle(&line) {
-            writeln!(out, "{answer}")
-                .and_then(|()| out.flush())
-                .map_err(Error::WriteStdout)?;
-        }
-    }
-    Ok(Exit::Success)
+    let paths = Paths::from_env()?;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(Error::Socket)?;
+    runtime.block_on(async {
+        let service = Vai::new(paths).serve(stdio()).await.map_err(protocol)?;
+        service.waiting().await.map_err(protocol)?;
+        Ok(Exit::Success)
+    })
+}
+
+fn protocol(error: impl std::fmt::Display) -> Error {
+    Error::Protocol(error.to_string())
 }
 
 /// A label unique to this process: when and by whom it was started.
@@ -126,58 +133,111 @@ fn new_session() -> String {
     format!("mcp-{:x}-{}", millis, process::id())
 }
 
-struct Server {
+#[derive(Clone)]
+struct Vai {
+    daemon: Arc<Daemon>,
+}
+
+impl Vai {
+    fn new(paths: Paths) -> Self {
+        Self {
+            daemon: Arc::new(Daemon {
+                paths,
+                session: new_session(),
+            }),
+        }
+    }
+
+    /// Runs `call` against the daemon on a blocking thread.
+    async fn run(
+        &self,
+        call: impl FnOnce(&Daemon) -> Result<Value, Failure> + Send + 'static,
+    ) -> Result<CallToolResult, ErrorData> {
+        let daemon = Arc::clone(&self.daemon);
+        let result = tokio::task::spawn_blocking(move || call(&daemon))
+            .await
+            .map_err(|error| ErrorData::internal_error(error.to_string(), None))?;
+        match result {
+            Ok(value) => Ok(CallToolResult::success(vec![ContentBlock::text(
+                value.to_string(),
+            )])),
+            Err(Failure::Tool(message)) => {
+                Ok(CallToolResult::error(vec![ContentBlock::text(message)]))
+            }
+            Err(Failure::Params(message)) => Err(ErrorData::invalid_params(message, None)),
+        }
+    }
+}
+
+#[tool_router]
+impl Vai {
+    #[tool(
+        description = "Queue a command with the vai daemon. Returns the job id. The command runs directly, not through a shell."
+    )]
+    async fn submit(
+        &self,
+        Parameters(args): Parameters<SubmitArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.run(move |daemon| daemon.submit(args)).await
+    }
+
+    #[tool(
+        description = "List jobs with their state. Only this session's jobs unless `all` is set."
+    )]
+    async fn status(
+        &self,
+        Parameters(args): Parameters<StatusArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.run(move |daemon| daemon.status(args)).await
+    }
+
+    #[tool(description = "The full record of one job.")]
+    async fn show(
+        &self,
+        Parameters(args): Parameters<ShowArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.run(move |daemon| daemon.show(args)).await
+    }
+
+    #[tool(
+        description = "A job's output: the last `tail` lines (default 50), or everything from byte `offset`. Returns the text and `next_offset` to continue from."
+    )]
+    async fn logs(
+        &self,
+        Parameters(args): Parameters<LogsArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.run(move |daemon| daemon.logs(args)).await
+    }
+
+    #[tool(
+        description = "Wait until every job is final, at most `timeout_secs` (capped at 300). Returns the jobs and `timed_out`; jobs still running stay `running`."
+    )]
+    async fn wait(
+        &self,
+        Parameters(args): Parameters<WaitArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.run(move |daemon| daemon.wait(args)).await
+    }
+
+    #[tool(description = "Cancel jobs. A running job gets SIGTERM, then SIGKILL after 5 seconds.")]
+    async fn cancel(
+        &self,
+        Parameters(args): Parameters<CancelArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.run(move |daemon| daemon.cancel(args)).await
+    }
+}
+
+#[tool_handler(name = "vai")]
+impl ServerHandler for Vai {}
+
+/// The daemon and the session this process submits under.
+struct Daemon {
     paths: Paths,
     session: String,
 }
 
-impl Server {
-    /// The answer to one line, or `None` for a notification.
-    fn handle(&self, line: &str) -> Option<Value> {
-        let message: Value = match serde_json::from_str(line) {
-            Ok(message) => message,
-            Err(error) => return Some(error_reply(Value::Null, PARSE_ERROR, error.to_string())),
-        };
-        if !message.is_object() {
-            return Some(error_reply(
-                Value::Null,
-                INVALID_REQUEST,
-                "not a JSON-RPC message".to_owned(),
-            ));
-        }
-        let id = message.get("id")?.clone();
-        let params = message.get("params").cloned().unwrap_or(Value::Null);
-        let method = message.get("method").and_then(Value::as_str).unwrap_or("");
-        Some(match method {
-            "initialize" => reply(id, initialize(&params)),
-            "ping" => reply(id, json!({})),
-            "tools/list" => reply(id, json!({ "tools": tools() })),
-            "tools/call" => match self.call(&params) {
-                Ok(result) => reply(id, content(result, false)),
-                Err(Failure::Tool(message)) => reply(id, content(Value::String(message), true)),
-                Err(Failure::Params(message)) => error_reply(id, INVALID_PARAMS, message),
-            },
-            other => error_reply(id, METHOD_NOT_FOUND, format!("unknown method `{other}`")),
-        })
-    }
-
-    fn call(&self, params: &Value) -> Result<Value, Failure> {
-        let name = params.get("name").and_then(Value::as_str).unwrap_or("");
-        let arguments = params
-            .get("arguments")
-            .cloned()
-            .unwrap_or_else(|| json!({}));
-        match name {
-            "submit" => self.submit(parse(arguments)?),
-            "status" => self.status(parse(arguments)?),
-            "show" => self.show(parse(arguments)?),
-            "logs" => self.logs(parse(arguments)?),
-            "wait" => self.wait(parse(arguments)?),
-            "cancel" => self.cancel(parse(arguments)?),
-            other => Err(Failure::Params(format!("unknown tool `{other}`"))),
-        }
-    }
-
+impl Daemon {
     fn request(&self, request: &Request) -> Result<Response, Failure> {
         Ok(Client::connect_or_start(&self.paths)?.request(request)?)
     }
@@ -192,9 +252,13 @@ impl Server {
             .with_env(environment())
             .with_session(&self.session);
         if let Some(cpus) = args.cpus {
+            let cpus = std::num::NonZeroU32::new(cpus)
+                .ok_or_else(|| Failure::Params("`cpus` must be at least 1".to_owned()))?;
             submit = submit.with_cpus(cpus);
         }
         if let Some(threads) = args.threads {
+            let threads =
+                Threads::from_str(&threads).map_err(|error| Failure::Params(error.to_string()))?;
             submit = submit.with_threads(threads);
         }
         if let Some(label) = args.label {
@@ -209,7 +273,7 @@ impl Server {
     fn status(&self, args: StatusArgs) -> Result<Value, Failure> {
         let mut status = Status::all();
         if let Some(target) = args.target {
-            status = status.of(target);
+            status = status.of(target_of(&target)?);
         }
         if !args.all {
             status = status.in_session(&self.session);
@@ -221,7 +285,7 @@ impl Server {
     }
 
     fn show(&self, args: ShowArgs) -> Result<Value, Failure> {
-        match self.request(&Request::Show(Show::new(args.target)))? {
+        match self.request(&Request::Show(Show::new(target_of(&args.target)?)))? {
             Response::Job { job } => Ok(serde_json::to_value(job).expect("records serialize")),
             other => Err(unexpected(&other)),
         }
@@ -242,7 +306,9 @@ impl Server {
         } else {
             LogStream::Stdout
         };
-        let logs = Logs::new(args.target).with_stream(stream).with_range(range);
+        let logs = Logs::new(target_of(&args.target)?)
+            .with_stream(stream)
+            .with_range(range);
         match self.request(&Request::Logs(logs))? {
             Response::Logs { text, next_offset } => {
                 Ok(json!({ "text": text, "next_offset": next_offset }))
@@ -254,10 +320,11 @@ impl Server {
     /// Waits at most `timeout_secs` (capped), starting the daemon again if it
     /// dies meanwhile.
     fn wait(&self, args: WaitArgs) -> Result<Value, Failure> {
+        let targets = targets_of(&args.targets)?;
         let timeout = Duration::from_secs(args.timeout_secs.min(MAX_WAIT_SECS));
         let deadline = Instant::now() + timeout;
         let (jobs, timed_out) = loop {
-            let wait = Wait::new(args.targets.clone())
+            let wait = Wait::new(targets.clone())
                 .with_timeout(deadline.saturating_duration_since(Instant::now()));
             let mut client = Client::connect_or_start(&self.paths)?;
             match client.request(&Request::Wait(wait)) {
@@ -271,15 +338,11 @@ impl Server {
     }
 
     fn cancel(&self, args: CancelArgs) -> Result<Value, Failure> {
-        match self.request(&Request::Cancel(Cancel::new(args.targets)))? {
+        match self.request(&Request::Cancel(Cancel::new(targets_of(&args.targets)?)))? {
             Response::Cancelled { ids } => Ok(json!({ "cancelled": ids })),
             other => Err(unexpected(&other)),
         }
     }
-}
-
-fn parse<T: serde::de::DeserializeOwned>(arguments: Value) -> Result<T, Failure> {
-    serde_json::from_value(arguments).map_err(|error| Failure::Params(error.to_string()))
 }
 
 fn unexpected(response: &Response) -> Failure {
@@ -306,114 +369,10 @@ fn summary(job: &JobRecord) -> Value {
     summary
 }
 
-fn initialize(params: &Value) -> Value {
-    let asked = params.get("protocolVersion").and_then(Value::as_str);
-    let version = asked
-        .filter(|asked| ACCEPTED.contains(asked))
-        .unwrap_or(PROTOCOL);
-    json!({
-        "protocolVersion": version,
-        "capabilities": { "tools": {} },
-        "serverInfo": { "name": "vai", "version": env!("CARGO_PKG_VERSION") },
-    })
+fn target_of(text: &str) -> Result<Target, Failure> {
+    Target::from_str(text).map_err(|error| Failure::Params(error.to_string()))
 }
 
-fn reply(id: Value, result: Value) -> Value {
-    json!({ "jsonrpc": "2.0", "id": id, "result": result })
-}
-
-fn error_reply(id: Value, code: i64, message: String) -> Value {
-    json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })
-}
-
-/// A tool result: the value as compact JSON text, or an error message.
-fn content(value: Value, is_error: bool) -> Value {
-    let text = match value {
-        Value::String(text) => text,
-        value => value.to_string(),
-    };
-    json!({ "content": [{ "type": "text", "text": text }], "isError": is_error })
-}
-
-fn tools() -> Value {
-    let target = json!({ "type": "string", "description": "A job id such as `12`." });
-    let targets = json!({ "type": "array", "items": target, "minItems": 1 });
-    json!([
-        {
-            "name": "submit",
-            "description": "Queue a command with the vai daemon. Returns the job id. The command runs directly, not through a shell.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "argv": { "type": "array", "items": { "type": "string" }, "minItems": 1, "description": "Program and arguments." },
-                    "cwd": { "type": "string", "description": "Directory to run in; defaults to the server's." },
-                    "cpus": { "type": "integer", "minimum": 1, "description": "CPUs to reserve; default 1." },
-                    "threads": { "type": "string", "description": "`auto` (default), a number, or `off`." },
-                    "label": { "type": "string" }
-                },
-                "required": ["argv"],
-                "additionalProperties": false
-            }
-        },
-        {
-            "name": "status",
-            "description": "List jobs with their state. Only this session's jobs unless `all` is set.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "target": target,
-                    "all": { "type": "boolean", "description": "Jobs of every session." }
-                },
-                "additionalProperties": false
-            }
-        },
-        {
-            "name": "show",
-            "description": "The full record of one job.",
-            "inputSchema": {
-                "type": "object",
-                "properties": { "target": target },
-                "required": ["target"],
-                "additionalProperties": false
-            }
-        },
-        {
-            "name": "logs",
-            "description": "A job's output: the last `tail` lines (default 50), or everything from byte `offset`. Returns the text and `next_offset` to continue from.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "target": target,
-                    "stderr": { "type": "boolean", "description": "Read standard error instead of standard output." },
-                    "tail": { "type": "integer", "minimum": 0 },
-                    "offset": { "type": "integer", "minimum": 0 }
-                },
-                "required": ["target"],
-                "additionalProperties": false
-            }
-        },
-        {
-            "name": "wait",
-            "description": format!("Wait until every job is final, at most `timeout_secs` (capped at {MAX_WAIT_SECS}). Returns the jobs and `timed_out`; jobs still running stay `running`."),
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "targets": targets,
-                    "timeout_secs": { "type": "integer", "minimum": 0 }
-                },
-                "required": ["targets", "timeout_secs"],
-                "additionalProperties": false
-            }
-        },
-        {
-            "name": "cancel",
-            "description": "Cancel jobs. A running job gets SIGTERM, then SIGKILL after 5 seconds.",
-            "inputSchema": {
-                "type": "object",
-                "properties": { "targets": targets },
-                "required": ["targets"],
-                "additionalProperties": false
-            }
-        }
-    ])
+fn targets_of(texts: &[String]) -> Result<Vec<Target>, Failure> {
+    texts.iter().map(|text| target_of(text)).collect()
 }

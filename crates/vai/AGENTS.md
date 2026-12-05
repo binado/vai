@@ -24,12 +24,14 @@ modules are private.
   capture the UTF-8 environment and the current directory. `wait` reconnects and
   resends with the remaining timeout on `DaemonGone`; `logs --follow` asks the
   daemon for the job's state and reads the log file itself every 200 ms.
-- **`mcp`** — `vai mcp`: a hand-written, blocking JSON-RPC server over stdio (one
-  message per line), not `rmcp`, which would bring tokio into a client that is
-  otherwise synchronous. It creates a session id (`mcp-<ms hex>-<pid>`), tags every
-  submit with it and filters `status` by it. Each tool call is one daemon request on
-  a fresh `Client`; `wait` caps its timeout, reconnects on `DaemonGone` and resumes.
-  Bad arguments are JSON-RPC errors (-32602), daemon refusals `isError` results.
+- **`mcp`** — `vai mcp`: a server on the official `rmcp` SDK over stdio (`#[tool_router]`,
+  one tool per daemon request). Tokio runs only here, as a current-thread runtime;
+  the blocking `Client` is used from `spawn_blocking`. It creates a session id
+  (`mcp-<ms hex>-<pid>`), tags every submit with it and filters `status` by it.
+  `wait` caps its timeout, reconnects on `DaemonGone` and resumes. Targets arrive as
+  strings and are parsed with `vai-proto`. Bad arguments and daemon refusals are both
+  `isError` results (rmcp reports malformed arguments that way); our own checks
+  (`cpus`, targets, `tail` with `offset`) are JSON-RPC invalid-params errors.
 - **`input`** — `parse`: JSON Lines → `Vec<Command>`. Every line is parsed before any
   command is returned. Each line that is not blank (only ASCII whitespace) must be a
   JSON array of strings with at least one element; each argument is also checked with
