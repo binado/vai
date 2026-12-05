@@ -430,6 +430,19 @@ impl State {
         Ok(())
     }
 
+    /// Records whether the checkout of the running job `id`, which was not
+    /// spawned yet, changed since it was submitted.
+    ///
+    /// # Errors
+    ///
+    /// [`StateError::UnknownJob`], or [`StateError::Transition`] unless it is
+    /// running, unspawned, has a checkout at submission and was not checked.
+    pub fn checkout_checked(&mut self, id: JobId, changed: bool) -> Result<(), StateError> {
+        let job = self.jobs.get_mut(&id).ok_or(StateError::UnknownJob(id))?;
+        job.record.record_checkout_check(changed)?;
+        Ok(())
+    }
+
     /// Ends a running or orphaned job at `now_ms` and releases its
     /// reservation.
     ///

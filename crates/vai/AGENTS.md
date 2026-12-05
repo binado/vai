@@ -34,10 +34,9 @@ modules are private.
   (`cpus`, targets, `tail` with `offset`) are JSON-RPC invalid-params errors.
 - **`provenance`** — `capture` builds the `Provenance` of a submission: the allowlist
   (names, prefixes, and `VAI_ENV_ALLOW`) decides which values are kept in full and
-  which are SHA-256 hashed, and `git` runs as a subprocess in the cwd (`rev-parse HEAD`,
-  `status --porcelain --untracked-files=no`, `diff HEAD` capped at 1 MiB). Not a
-  repository, no commit or no `git`: no checkout, no error. `resubmit` sends only the
-  environment part.
+  which are SHA-256 hashed, and the checkout comes from `vai_daemon::git::checkout` (`diff HEAD` capped at
+  1 MiB). Not a repository, no commit or no `git`: no checkout, no error. `resubmit`
+  captures the same way, from the caller's cwd.
 - **`input`** — `parse`: JSON Lines → `Vec<Command>`. Every line is parsed before any
   command is returned. Each line that is not blank (only ASCII whitespace) must be a
   JSON array of strings with at least one element; each argument is also checked with

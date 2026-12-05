@@ -742,3 +742,127 @@ fn a_wait_for_a_job_that_is_cleaned_meanwhile_is_an_error() {
     let output = wait.wait_with_output().unwrap();
     assert_failure(&output, 1, "there is no job or sweep `1`");
 }
+
+// Checkout check at start
+
+/// Fills the whole budget with a job that runs until `release` exists, then
+/// queues `true` from `dir` behind it. Returns the queued job's id and the
+/// file that releases the first one.
+fn queue_behind_holder(home: &Home, dir: &std::path::Path) -> (String, PathBuf) {
+    let release = home.dir.path().join("release");
+    let wait = format!("while [ ! -e {} ]; do sleep 0.05; done", release.display());
+    home.submit(&["--cpus", "4", "--", "sh", "-c", &wait]);
+    let mut command = home.command(&["submit", "--json", "--cpus", "4", "--", "true"]);
+    command.current_dir(dir);
+    let output = command.output().unwrap();
+    assert!(output.status.success());
+    let id = serde_json::from_slice::<Value>(&output.stdout).unwrap()["id"].to_string();
+    assert_eq!(home.json(&["show", &id])["state"], "queued");
+    (id, release)
+}
+
+/// The record of a job queued from `dir` that ran after `change`.
+fn run_after(dir: &std::path::Path, change: impl FnOnce()) -> Value {
+    let home = Home::new();
+    let (id, release) = queue_behind_holder(&home, dir);
+    change();
+    std::fs::write(release, "").unwrap();
+    home.ok(&["wait", &id]);
+    home.json(&["show", &id])
+}
+
+#[test]
+fn a_commit_before_the_job_starts_is_flagged() {
+    let repo = repository();
+    let record = run_after(repo.path(), || {
+        std::fs::write(repo.path().join("tracked.txt"), "two\n").unwrap();
+        git(repo.path(), &["commit", "-q", "-am", "second"]);
+    });
+    assert_eq!(record["checkout_changed_before_start"], true);
+}
+
+#[test]
+fn an_edit_to_a_tracked_file_before_the_job_starts_is_flagged() {
+    let repo = repository();
+    let record = run_after(repo.path(), || {
+        std::fs::write(repo.path().join("tracked.txt"), "edited\n").unwrap();
+    });
+    assert_eq!(record["checkout_changed_before_start"], true);
+}
+
+#[test]
+fn an_unchanged_checkout_is_not_flagged_and_untracked_files_do_not_count() {
+    let repo = repository();
+    let record = run_after(repo.path(), || {});
+    assert_eq!(record["checkout_changed_before_start"], false);
+
+    let record = run_after(repo.path(), || {
+        std::fs::write(repo.path().join("input.dat"), "data").unwrap();
+    });
+    assert_eq!(record["checkout_changed_before_start"], false);
+}
+
+#[test]
+fn a_repository_that_is_gone_at_start_counts_as_changed() {
+    let repo = repository();
+    let record = run_after(repo.path(), || {
+        std::fs::remove_dir_all(repo.path().join(".git")).unwrap();
+    });
+    assert_eq!(record["checkout_changed_before_start"], true);
+}
+
+#[test]
+fn a_job_without_a_checkout_has_nothing_to_check() {
+    let dir = TempDir::new().unwrap();
+    let record = run_after(dir.path(), || {});
+    assert_eq!(record["state"], "succeeded");
+    assert_eq!(record.get("checkout_changed_before_start"), None);
+}
+
+#[test]
+fn a_job_cancelled_while_queued_is_never_checked() {
+    let repo = repository();
+    let home = Home::new();
+    let (id, release) = queue_behind_holder(&home, repo.path());
+    home.ok(&["cancel", &id]);
+    std::fs::write(release, "").unwrap();
+    let record = home.json(&["show", &id]);
+    assert_eq!(record["state"], "cancelled");
+    assert_eq!(record.get("checkout_changed_before_start"), None);
+}
+
+#[test]
+fn resubmitting_a_stale_job_records_the_new_checkout_to_compare_with() {
+    let repo = repository();
+    let home = Home::new();
+    let (id, release) = queue_behind_holder(&home, repo.path());
+    let first = head(repo.path());
+
+    let lock = std::fs::read_to_string(home.state().join("daemon.lock")).unwrap();
+    assert!(
+        Command::new("kill")
+            .args(["-KILL", lock.trim()])
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert_eq!(home.state_of(id.parse().unwrap()), "stale");
+
+    std::fs::write(repo.path().join("tracked.txt"), "two\n").unwrap();
+    git(repo.path(), &["commit", "-q", "-am", "second"]);
+    let second = head(repo.path());
+    assert_ne!(first, second);
+
+    let mut resubmit = home.command(&["resubmit", &id]);
+    resubmit.current_dir(repo.path());
+    assert!(resubmit.output().unwrap().status.success());
+    // The holder survived the crash as an orphan and still has the budget.
+    std::fs::write(release, "").unwrap();
+    home.ok(&["wait", &id]);
+    let record = home.json(&["show", &id]);
+    assert_eq!(
+        record["provenance"]["checkout_at_submission"]["commit"],
+        second
+    );
+    assert_eq!(record["checkout_changed_before_start"], false);
+}

@@ -8,6 +8,7 @@
 #![forbid(unsafe_code)]
 
 mod environment;
+pub mod git;
 mod paths;
 mod process;
 mod schedule;

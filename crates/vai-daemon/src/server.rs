@@ -24,6 +24,7 @@ use vai_proto::{
 };
 
 use crate::environment::job_env;
+use crate::git;
 use crate::process::{self, GRACE};
 use crate::state::Cancellation;
 use crate::{End, Paths, State, StateError, Store, StoreError, schedule, watch as orphan};
@@ -434,6 +435,43 @@ impl Shared {
         }
     }
 
+    /// What to compare with the checkout of the job `id` just before it is
+    /// spawned, when it was submitted from one.
+    fn pending_check(&self, id: JobId) -> Option<Check> {
+        let job = self.state.job(id)?;
+        let git = job.record().provenance()?.checkout_at_submission()?;
+        Some(Check {
+            id,
+            cwd: job.record().cwd().to_owned(),
+            commit: git.commit().to_owned(),
+            dirty: git.is_dirty(),
+        })
+    }
+
+    /// Spawns the running job `id`, pushing its child on `children`. When it
+    /// cannot be spawned the job ends as failed and this returns `false`.
+    fn spawn(&mut self, id: JobId, children: &mut Vec<(JobId, Child)>) -> bool {
+        let job = self.state.job(id).expect("started jobs exist");
+        let env = job.env().cloned().unwrap_or_default();
+        let env_set = job_env(job.record());
+        match process::spawn(&self.store, job.record(), &env, &env_set) {
+            Ok((child, process)) => {
+                if let Err(error) = self.state.spawned(id, process, env_set, now_ms()) {
+                    eprintln!("vai: {error}");
+                }
+                self.changed(id);
+                children.push((id, child));
+                true
+            }
+            Err(error) => {
+                eprintln!("vai: job {id} failed to start: {error}");
+                note_spawn_failure(&self.store.paths().stderr(id), &error);
+                self.end(id, End::Failed, None, None);
+                false
+            }
+        }
+    }
+
     /// Ends a job that held a reservation, as cancelled if it was being
     /// cancelled.
     fn end(
@@ -799,7 +837,7 @@ impl Daemon {
                 () = self.wake.notified() => {}
                 () = self.stopped() => return Ok(()),
             }
-            let (children, failed) = self.start_jobs();
+            let (children, failed) = self.start_jobs().await;
             for (id, child) in children {
                 self.spawn_job_task(id, "supervisor", self.clone().supervise(id, child));
             }
@@ -810,44 +848,60 @@ impl Daemon {
     }
 
     /// One scheduling pass: starts every queued job that fits. Returns the
-    /// spawned children, and whether a job failed to start, which frees its
-    /// CPUs for another pass.
-    fn start_jobs(&self) -> (Vec<(JobId, Child)>, bool) {
-        let mut shared = self.lock();
+    /// spawned children, and whether a job ended without a process, which
+    /// frees its CPUs for another pass.
+    ///
+    /// A job with a checkout at submission has `HEAD` and the dirty flag read
+    /// again before it is spawned. `git status` can take seconds, so that
+    /// runs on a blocking thread with the lock released; a job cancelled
+    /// meanwhile is ended as cancelled and never spawned.
+    async fn start_jobs(&self) -> (Vec<(JobId, Child)>, bool) {
         let mut children = Vec::new();
         let mut failed = false;
-        if shared.closing {
-            return (children, failed);
-        }
-        for start in schedule(&mut shared.state) {
-            let id = start.id();
-            // The record says running before the process exists, so a crash
-            // in between restores the job as lost, never as queued.
-            if let Err(error) = shared.persist(id) {
-                eprintln!("vai: job {id} failed to start: {error}");
-                note_spawn_failure(&shared.store.paths().stderr(id), &error);
-                shared.end(id, End::Failed, None, None);
-                failed = true;
-                continue;
+        let mut checks = Vec::new();
+        {
+            let mut shared = self.lock();
+            if shared.closing {
+                return (children, failed);
             }
-            let job = shared.state.job(id).expect("started jobs exist");
-            let env = job.env().cloned().unwrap_or_default();
-            let env_set = job_env(job.record());
-            match process::spawn(&shared.store, job.record(), &env, &env_set) {
-                Ok((child, process)) => {
-                    if let Err(error) = shared.state.spawned(id, process, env_set, now_ms()) {
-                        eprintln!("vai: {error}");
-                    }
-                    shared.changed(id);
-                    children.push((id, child));
-                }
-                Err(error) => {
+            for start in schedule(&mut shared.state) {
+                let id = start.id();
+                // The record says running before the process exists, so a crash
+                // in between restores the job as lost, never as queued.
+                if let Err(error) = shared.persist(id) {
                     eprintln!("vai: job {id} failed to start: {error}");
                     note_spawn_failure(&shared.store.paths().stderr(id), &error);
                     shared.end(id, End::Failed, None, None);
                     failed = true;
+                    continue;
+                }
+                match shared.pending_check(id) {
+                    Some(check) => checks.push(check),
+                    None => failed |= !shared.spawn(id, &mut children),
                 }
             }
+        }
+        if checks.is_empty() {
+            return (children, failed);
+        }
+        let ids: Vec<JobId> = checks.iter().map(|check| check.id).collect();
+        let changed = tokio::task::spawn_blocking(move || {
+            checks.iter().map(Check::changed).collect::<Vec<_>>()
+        })
+        .await
+        // The check could not run: nothing says the checkout is the same.
+        .unwrap_or_else(|_| vec![true; ids.len()]);
+        let mut shared = self.lock();
+        for (id, changed) in ids.into_iter().zip(changed) {
+            if shared.cancelling.contains(&id) {
+                shared.end(id, End::Failed, None, None);
+                failed = true;
+                continue;
+            }
+            if let Err(error) = shared.state.checkout_checked(id, changed) {
+                eprintln!("vai: {error}");
+            }
+            failed |= !shared.spawn(id, &mut children);
         }
         (children, failed)
     }
@@ -895,6 +949,22 @@ impl Daemon {
         eprintln!("vai: stopping; running jobs keep running");
         self.stop.send_replace(true);
         Ok(())
+    }
+}
+
+/// A job's checkout at submission, to compare with the one at start.
+struct Check {
+    id: JobId,
+    cwd: PathBuf,
+    commit: String,
+    dirty: bool,
+}
+
+impl Check {
+    /// Whether `HEAD` or the dirty flag differ now. A checkout that cannot be
+    /// read no longer matches.
+    fn changed(&self) -> bool {
+        git::head(&self.cwd) != Some((self.commit.clone(), self.dirty))
     }
 }
 

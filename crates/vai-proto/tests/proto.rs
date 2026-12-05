@@ -706,3 +706,91 @@ fn a_record_refuses_a_rusage_its_state_cannot_have() {
         "a queued record carries no rusage"
     );
 }
+
+fn with_checkout() -> JobRecord {
+    let submit = Submit::new(argv(&["true"]), PathBuf::from("/work"))
+        .with_provenance(provenance(GitRecord::clean("abc123")));
+    JobRecord::queued(JobId::new(1), &submit, 0)
+}
+
+#[test]
+fn the_checkout_check_round_trips_and_is_set_once_before_the_spawn() {
+    let mut record = with_checkout();
+    assert_eq!(record.checkout_changed_before_start(), None);
+    assert!(
+        record.record_checkout_check(true).is_err(),
+        "a queued job is not checked"
+    );
+    record.mark_running().unwrap();
+    record.record_checkout_check(true).unwrap();
+    assert_eq!(record.checkout_changed_before_start(), Some(true));
+    assert!(record.record_checkout_check(false).is_err(), "only once");
+
+    let value = serde_json::to_value(&record).unwrap();
+    assert_eq!(value["checkout_changed_before_start"], true);
+    let back: JobRecord = serde_json::from_value(value).unwrap();
+    assert_eq!(back, record);
+
+    record
+        .record_spawn(1, Process::new(5, None).unwrap(), BTreeMap::new())
+        .unwrap();
+    let mut other = with_checkout();
+    other.mark_running().unwrap();
+    other
+        .record_spawn(1, Process::new(5, None).unwrap(), BTreeMap::new())
+        .unwrap();
+    assert!(
+        other.record_checkout_check(false).is_err(),
+        "after the spawn it is too late"
+    );
+}
+
+#[test]
+fn a_job_without_a_checkout_is_never_checked() {
+    let mut record = record();
+    record.mark_running().unwrap();
+    assert!(record.record_checkout_check(false).is_err());
+    assert_eq!(record.checkout_changed_before_start(), None);
+}
+
+#[test]
+fn the_checkout_check_is_refused_on_a_job_that_did_not_start_or_has_no_checkout() {
+    let mut value = serde_json::to_value(with_checkout()).unwrap();
+    value["checkout_changed_before_start"] = json!(false);
+    assert!(
+        serde_json::from_value::<JobRecord>(value).is_err(),
+        "queued"
+    );
+
+    let mut value = serde_json::to_value(record()).unwrap();
+    value["state"] = json!("running");
+    value["checkout_changed_before_start"] = json!(false);
+    assert!(
+        serde_json::from_value::<JobRecord>(value).is_err(),
+        "no checkout at submission"
+    );
+}
+
+#[test]
+fn a_requeue_replaces_the_checkout_at_submission() {
+    let mut record = with_checkout();
+    record.mark_stale().unwrap();
+    let again = provenance(GitRecord::clean("def456"));
+    record.requeue(Some(&again)).unwrap();
+    assert_eq!(
+        record.provenance().unwrap().checkout_at_submission(),
+        again.checkout_at_submission()
+    );
+
+    record.mark_stale().unwrap();
+    record.requeue(None).unwrap();
+    assert_eq!(
+        record
+            .provenance()
+            .unwrap()
+            .checkout_at_submission()
+            .map(GitRecord::commit),
+        Some("def456"),
+        "without a recapture the checkout stays"
+    );
+}

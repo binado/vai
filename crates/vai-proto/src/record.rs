@@ -30,6 +30,8 @@ pub struct JobRecord {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     provenance: Option<Box<Provenance>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    checkout_changed_before_start: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     sweep: Option<SweepName>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     index: Option<usize>,
@@ -62,6 +64,7 @@ impl JobRecord {
             label: submit.label().map(str::to_owned),
             session: submit.session().map(str::to_owned),
             provenance: submit.provenance().cloned().map(Box::new),
+            checkout_changed_before_start: None,
             sweep: None,
             index: None,
             state: JobState::Queued,
@@ -179,6 +182,33 @@ impl JobRecord {
         &self.env_set
     }
 
+    /// Whether the checkout differed (`HEAD` or the dirty flag) when the job
+    /// started from what it was at submission. Set only for a job that has a
+    /// checkout at submission and started; `None` before that.
+    pub fn checkout_changed_before_start(&self) -> Option<bool> {
+        self.checkout_changed_before_start
+    }
+
+    /// Records, for a running job that was not spawned yet, whether its
+    /// checkout changed since submission.
+    ///
+    /// # Errors
+    ///
+    /// [`TransitionError`] unless it is running with no process, has a
+    /// checkout at submission, and was not checked yet.
+    pub fn record_checkout_check(&mut self, changed: bool) -> Result<(), TransitionError> {
+        self.allow(JobState::Running, &[JobState::Running])?;
+        let has_checkout = self
+            .provenance
+            .as_deref()
+            .is_some_and(|p| p.checkout_at_submission().is_some());
+        if self.process.is_some() || !has_checkout || self.checkout_changed_before_start.is_some() {
+            return Err(self.refuse(JobState::Running));
+        }
+        self.checkout_changed_before_start = Some(changed);
+        Ok(())
+    }
+
     /// Starts a queued job: it holds CPUs from now on, but has no process yet.
     ///
     /// # Errors
@@ -267,7 +297,7 @@ impl JobRecord {
     pub fn requeue(&mut self, resubmitted: Option<&Provenance>) -> Result<(), TransitionError> {
         self.allow(JobState::Queued, &[JobState::Stale])?;
         if let Some(provenance) = self.provenance.as_deref_mut() {
-            provenance.resubmitted(resubmitted.map(Provenance::env));
+            provenance.resubmitted(resubmitted);
         }
         self.state = JobState::Queued;
         Ok(())
@@ -361,6 +391,18 @@ impl JobRecord {
             && self.rusage.is_none();
         if self.process.is_none() && !self.env_set.is_empty() {
             return Some("a job without a process has no environment set".to_owned());
+        }
+        if self.checkout_changed_before_start.is_some() {
+            let has_checkout = self
+                .provenance
+                .as_deref()
+                .is_some_and(|p| p.checkout_at_submission().is_some());
+            if !has_checkout {
+                return Some("only a job with a checkout at submission has it checked".to_owned());
+            }
+            if matches!(state, JobState::Queued | JobState::Paused | JobState::Stale) {
+                return Some(format!("a {state} job has not started to be checked"));
+            }
         }
         match state {
             JobState::Queued | JobState::Paused | JobState::Stale if !unstarted => {
@@ -460,6 +502,8 @@ struct RawRecord {
     #[serde(default)]
     provenance: Option<Box<Provenance>>,
     #[serde(default)]
+    checkout_changed_before_start: Option<bool>,
+    #[serde(default)]
     sweep: Option<SweepName>,
     #[serde(default)]
     index: Option<usize>,
@@ -492,6 +536,7 @@ impl TryFrom<RawRecord> for JobRecord {
             label: raw.label,
             session: raw.session,
             provenance: raw.provenance,
+            checkout_changed_before_start: raw.checkout_changed_before_start,
             sweep: raw.sweep,
             index: raw.index,
             state: raw.state,

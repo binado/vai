@@ -42,8 +42,8 @@ on `serde` and `thiserror`: no tokio, no I/O, no CLI crates. `#![forbid(unsafe_c
   submit time, carried by `Submit` and `Resubmit` (optional) and kept in
   `JobRecord::provenance`. `EnvEntry` is `Value` or `Sha256` (64 lowercase hex digits,
   checked); `GitRecord` is the commit, a dirty flag and an optional, possibly
-  truncated diff (only when dirty). `JobRecord::requeue` takes the resubmission's
-  provenance and records the names added, removed or hash-changed (`resubmit_changed`; a full/hashed mismatch is skipped). The
+  truncated diff (only when dirty). `JobRecord::checkout_changed_before_start` (optional, so `PROTOCOL_VERSION` is unchanged) is set once by `record_checkout_check` on a running, unspawned job that has a checkout at submission; reading a record refuses it on any other job. `JobRecord::requeue` takes the resubmission's
+  provenance, replaces the checkout at submission with its own and records the names added, removed or hash-changed (`resubmit_changed`; a full/hashed mismatch is skipped). The
   proto crate hashes nothing: the client does.
 - **`ParseError`** — every `FromStr` and `Argv` error.
 
