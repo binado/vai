@@ -4,6 +4,7 @@ mod commands;
 mod error;
 mod execute;
 mod input;
+mod mcp;
 mod style;
 mod ui;
 
@@ -49,6 +50,7 @@ fn run(cli: &Cli) -> Result<Exit, Error> {
         Command::Pause(args) => commands::pause(args),
         Command::Resume(args) => commands::resume(args),
         Command::Daemon(args) => commands::daemon(args),
+        Command::Mcp => mcp::serve(),
     }
 }
 

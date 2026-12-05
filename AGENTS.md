@@ -20,8 +20,8 @@ vai (bin) ──▶ vai-exec    Vec<Command> + Options + Observer ─▶ Report 
 
 `DESIGN.md` (local, not tracked) describes the per-user daemon that runs jobs
 under a shared CPU budget. Milestone M0 is built: `vai run`, and `submit`, `ps`,
-`show`, `logs`, `wait`, `cancel`, `pause`, `resume`, `resubmit` and `daemon`, with crash recovery.
-Sweeps, provenance, GPUs and `vai mcp` are not.
+`show`, `logs`, `wait`, `cancel`, `pause`, `resume`, `resubmit` and `daemon`, with crash recovery, and `vai mcp`.
+Sweeps, provenance and GPUs are not.
 The binary, through `vai-daemon`, is Unix only.
 
 The binary parses the input into `Vec<Command>` and presents the run. `vai-exec` is

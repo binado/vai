@@ -104,7 +104,26 @@ Output:
 
 Errors, such as an unknown id or a job larger than the budget, exit 1; usage errors exit 2. `DURATION` is a number of seconds, optionally followed by `s`, `m` or `h`.
 
-Not implemented yet: `submit --sweep`, `--max-running`, GPUs, `vai clean` and `vai mcp` do not exist yet (`submit --sweep` exits 1 with `` `vai submit --sweep` is not implemented yet ``). The daemon runs on Unix only.
+Not implemented yet: `submit --sweep`, `--max-running`, GPUs, and `vai clean` do not exist yet (`submit --sweep` exits 1 with `` `vai submit --sweep` is not implemented yet ``). The daemon runs on Unix only.
+
+## MCP
+
+`vai mcp` serves the daemon to an agent over the Model Context Protocol on standard input and output, so a client such as an editor or an agent can run it as a server:
+
+```json
+{ "mcpServers": { "vai": { "command": "vai", "args": ["mcp"] } } }
+```
+
+Each `vai mcp` process creates its own session id and tags every job it submits with it; `status` lists only that session's jobs unless `all` is set. The tools are:
+
+- `submit`: `argv`, and optionally `cwd` (default: the server's), `cpus`, `threads` (`auto|N|off`) and `label`. Returns `{"id": N}`. The environment is the server's, as with `vai submit`.
+- `status`: optionally `target` and `all`. Returns compact jobs: `id`, `state`, `command`, and `label` and `exit` when there are any.
+- `show`: the full record of one job.
+- `logs`: the last `tail` lines (default 50) of a job's output, or everything from byte `offset`; `stderr` reads standard error. Returns `{"text", "next_offset"}`.
+- `wait`: `targets` and a required `timeout_secs`, capped at 300. Returns `{"jobs", "timed_out"}`; jobs still running stay `running`. If the daemon dies meanwhile, it is restarted and the wait goes on.
+- `cancel`: `targets`.
+
+Malformed arguments are rejected as errors, and the daemon's refusals (an unknown id, a job too large) are tool results with `isError` set.
 
 ## Caveats
 
