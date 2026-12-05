@@ -5,9 +5,10 @@ use std::time::Duration;
 
 use serde_json::json;
 use vai_proto::{
-    Argv, Cancel, EnvEntry, Exit, GitRecord, Handshake, JobId, JobRecord, JobState, LogRange,
-    LogStream, Logs, ParseError, Pause, Process, Provenance, Request, RequestError, Response,
-    Resubmit, Resume, Rusage, Show, Shutdown, Status, Submit, SweepName, Target, Threads, Wait,
+    Argv, Cancel, Clean, EnvEntry, Exit, GitRecord, Handshake, JobId, JobRecord, JobState,
+    LogRange, LogStream, Logs, ParseError, Pause, Process, Provenance, Request, RequestError,
+    Response, Resubmit, Resume, Rusage, Show, Shutdown, Status, Submit, SweepJob, SweepName,
+    Target, Threads, Wait,
 };
 
 fn argv(words: &[&str]) -> Argv {
@@ -246,6 +247,20 @@ fn pause_and_resume_round_trip() {
 }
 
 #[test]
+fn clean_round_trips_with_its_age_in_milliseconds() {
+    let value = round_trip(&Request::Clean(Clean::all()));
+    assert_eq!(value["type"], "clean");
+    assert_eq!(value["targets"], json!([]));
+    assert_eq!(value["older_than_ms"], json!(null));
+
+    let clean = Clean::of(vec![Target::Job(JobId::new(3))]).older_than(Duration::from_secs(60));
+    assert_eq!(clean.older_than_age(), Some(Duration::from_secs(60)));
+    let value = round_trip(&Request::Clean(clean));
+    assert_eq!(value["targets"], json!(["3"]));
+    assert_eq!(value["older_than_ms"], 60_000);
+}
+
+#[test]
 fn resubmit_show_logs_and_shutdown_round_trip() {
     let env = BTreeMap::from([("PATH".to_owned(), "/bin".to_owned())]);
     let target = Target::Job(JobId::new(3));
@@ -317,6 +332,39 @@ fn a_record_starts_queued_with_what_was_submitted() {
 }
 
 #[test]
+fn a_record_in_a_sweep_round_trips() {
+    let job = SweepJob::new("grid".parse().unwrap(), 3);
+    let record = record().in_sweep(job);
+    assert_eq!(record.sweep().map(SweepName::as_str), Some("grid"));
+    assert_eq!(record.index(), Some(3));
+
+    let value = serde_json::to_value(&record).unwrap();
+    assert_eq!(
+        (&value["sweep"], &value["index"]),
+        (&json!("grid"), &json!(3))
+    );
+    let back: JobRecord = serde_json::from_value(value).unwrap();
+    assert_eq!(back, record);
+}
+
+#[test]
+fn a_record_with_a_sweep_but_no_index_or_the_reverse_is_rejected() {
+    let base = serde_json::to_value(record()).unwrap();
+    for (field, value) in [("sweep", json!("grid")), ("index", json!(0))] {
+        let mut bad = base.clone();
+        bad[field] = value;
+        assert!(serde_json::from_value::<JobRecord>(bad).is_err(), "{field}");
+    }
+    let mut bad = base;
+    bad["sweep"] = json!("12");
+    bad["index"] = json!(0);
+    assert!(
+        serde_json::from_value::<JobRecord>(bad).is_err(),
+        "bad name"
+    );
+}
+
+#[test]
 fn a_finished_record_keeps_its_process_and_exit() {
     let mut record = record();
     record.mark_running().unwrap();
@@ -358,7 +406,9 @@ fn responses_round_trip() {
     response_round_trip(&Response::Jobs {
         jobs: vec![record()],
     });
-    response_round_trip(&Response::Job { job: record() });
+    response_round_trip(&Response::Job {
+        job: Box::new(record()),
+    });
     let value = response_round_trip(&Response::Logs {
         text: "a\n".to_owned(),
         next_offset: 2,
@@ -373,6 +423,8 @@ fn responses_round_trip() {
     response_round_trip(&Response::Paused { ids: vec![id] });
     response_round_trip(&Response::Resumed { ids: vec![id] });
     response_round_trip(&Response::Resubmitted { ids: vec![id] });
+    let value = response_round_trip(&Response::Cleaned { ids: vec![id] });
+    assert_eq!(value["type"], "cleaned");
     response_round_trip(&Response::ShuttingDown);
 }
 
@@ -386,6 +438,16 @@ fn errors_travel_with_their_kind_and_say_what_is_wrong() {
     let value = response_round_trip(&error.clone().into());
     assert_eq!(value["type"], "error");
     assert_eq!(value["error"]["kind"], "not_stale");
+
+    let not_final = RequestError::NotFinal {
+        id: JobId::new(2),
+        state: JobState::Running,
+    };
+    assert_eq!(not_final.to_string(), "job 2 is running, not finished");
+    assert_eq!(
+        response_round_trip(&not_final.into())["error"]["kind"],
+        "not_final"
+    );
 
     let running = RequestError::StillRunning {
         ids: vec![JobId::new(1), JobId::new(4)],

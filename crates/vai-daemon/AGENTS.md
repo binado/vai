@@ -14,14 +14,21 @@ neither `nix` nor `rustix` exposes `wait4`).
   `submit` refuses a job larger than the whole budget (`StateError::TooLarge`);
   `finish(id, End, exit, now)` releases the reservation of a `Running` or `Orphaned`
   job. `cancel` cancels a job that has not started, or returns
-  `Cancellation::Signal` for one that holds CPUs. `restore(capacity, records,
+  `Cancellation::Signal` for one that holds CPUs. `restore(capacity, sweeps, records,
   next_id, now, alive)` rebuilds the state after a restart (running → orphaned or
   lost, queued/paused → stale) and returns the ids whose record changed;
   `pause` takes a queued job out of the queued set and `resume` puts it back (the set is ordered by id, so it keeps its submit position); `check_pause`/`check_resume` refuse without changing anything. `check_resubmit` and `resubmit` queue a stale job again, and `withdraw` forgets a job
-  that was just submitted and could not be stored. Only `restore` can leave the reserved
+  that was just submitted and could not be stored. `submit_sweep(name, max_running,
+  submits, now)` queues a sweep's jobs together (indexed from 0, all or nothing; a
+  name is never reused); `State` keeps per sweep its `max_running`, its jobs by index
+  and how many hold a reservation (orphans included), and `resolve` answers sweep
+  targets. `restore` takes each sweep's stored `max_running` (a sweep not listed is
+  uncapped) and rebuilds the counts. `finished(older_than_ms, now)` lists the final
+  jobs (by end time) and `forget` drops final ones, and a sweep left without jobs,
+  refusing the whole set when one is not final (`StateError::NotFinal`). Only `restore` can leave the reserved
   CPUs above a shrunk capacity; `start` asserts that scheduling never does.
 - **`schedule`** — `schedule(&mut State) -> Vec<Start>`: FIFO with backfill over the
-  queued jobs. It decides with a local free-CPU count, then calls the crate-private
+  queued jobs; a job whose sweep is at `max_running` is skipped, not blocking. It decides with a local free-CPU count, then calls the crate-private
   `State::start` for each job it picked.
 - **`environment`** — `job_env(&JobRecord)`: the variables vai sets for a job (thread variables per `threads`, `CUDA_VISIBLE_DEVICES`, `VAI_JOB_ID`); pure. The server computes them at spawn, `process::spawn` applies them over the submitted environment, and they are recorded in the job's `env_set` with the process. `VAI_SWEEP*` belong here when sweeps arrive.
 - **`paths`** — `Paths`: `$XDG_STATE_HOME/vai` (absolute only) or
@@ -31,7 +38,7 @@ neither `nix` nor `rustix` exposes `wait4`).
   environment.
 - **`store`** — `Store`: creates the directories (0700), writes `meta.json` and
   `next_id` atomically (`.partial`, fsync, rename), `scan`s records back (skipping
-  and reporting bad ones), and opens the logs for appending.
+  and reporting bad ones), `remove`s a job's directory (record first), and opens the logs for appending.
 - **`process`** (private) — spawns a job (a `std` child, reaped by `reap` on a blocking thread with `wait4`) in its own process group with output on its
   log files; reads a process's start time (`/proc/<pid>/stat` on Linux, `libproc` on
   macOS); `alive`, `terminate` (SIGTERM, then SIGKILL after the grace).
@@ -52,7 +59,7 @@ neither `nix` nor `rustix` exposes `wait4`).
 
 ## Not yet
 
-GPUs, sweeps and `max_running`, and provenance. Add each with its tests, following `DESIGN.md`.
+GPUs, sweeps on the wire and on disk (`submit --sweep`, `sweeps/<name>.json`; the server restores with no sweeps), and provenance. Add each with its tests, following `DESIGN.md`.
 
 ## Testing
 

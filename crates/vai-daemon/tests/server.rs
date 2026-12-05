@@ -114,7 +114,7 @@ impl Daemon {
             .request(Request::Show(Show::new(Target::Job(id))))
             .await
         {
-            Response::Job { job } => job,
+            Response::Job { job } => *job,
             other => panic!("not shown: {other:?}"),
         }
     }

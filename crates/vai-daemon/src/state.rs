@@ -3,7 +3,8 @@ use std::num::NonZeroU32;
 
 use thiserror::Error;
 use vai_proto::{
-    Exit, JobId, JobRecord, JobState, Process, Provenance, Rusage, Submit, Target, TransitionError,
+    Exit, JobId, JobRecord, JobState, Process, Provenance, Rusage, Submit, SweepJob, SweepName,
+    Target, TransitionError,
 };
 
 /// What the daemon knows about its jobs and its CPU budget.
@@ -18,6 +19,26 @@ pub struct State {
     next_id: JobId,
     jobs: BTreeMap<JobId, Job>,
     queued: BTreeSet<JobId>,
+    sweeps: BTreeMap<SweepName, Sweep>,
+}
+
+/// A sweep's cap and members. Its jobs are indexed from 0.
+#[derive(Debug)]
+struct Sweep {
+    max_running: NonZeroU32,
+    /// Jobs that hold a reservation, orphaned ones included.
+    running: u32,
+    jobs: BTreeMap<usize, JobId>,
+}
+
+impl Sweep {
+    fn new(max_running: NonZeroU32) -> Self {
+        Self {
+            max_running,
+            running: 0,
+            jobs: BTreeMap::new(),
+        }
+    }
 }
 
 /// One job: its record, and the environment it runs with while the daemon
@@ -144,6 +165,23 @@ pub enum StateError {
         state: JobState,
     },
 
+    /// A sweep with this name exists already.
+    #[error("there is a sweep named `{0}` already")]
+    SweepExists(SweepName),
+
+    /// A sweep needs at least one job.
+    #[error("a sweep needs at least one job")]
+    EmptySweep,
+
+    /// Only final jobs can be forgotten.
+    #[error("job {id} is {state}, not finished")]
+    NotFinal {
+        /// The job.
+        id: JobId,
+        /// Its state.
+        state: JobState,
+    },
+
     /// Every job id has been used.
     #[error("every job id has been used")]
     IdsExhausted,
@@ -162,6 +200,7 @@ impl State {
             next_id: JobId::new(1),
             jobs: BTreeMap::new(),
             queued: BTreeSet::new(),
+            sweeps: BTreeMap::new(),
         }
     }
 
@@ -173,9 +212,14 @@ impl State {
     /// keep their reservation; other running jobs become `Lost`. Queued and
     /// paused jobs become `Stale`, since their environment is gone.
     ///
+    /// `sweeps` holds the `max_running` of each sweep, as stored. A job whose
+    /// sweep is not listed is not capped. Orphaned sweep jobs count toward
+    /// their sweep's cap.
+    ///
     /// Returns the state and the ids of the jobs whose record changed.
     pub fn restore(
         capacity: NonZeroU32,
+        sweeps: impl IntoIterator<Item = (SweepName, NonZeroU32)>,
         records: impl IntoIterator<Item = JobRecord>,
         next_id: JobId,
         now_ms: u64,
@@ -183,6 +227,9 @@ impl State {
     ) -> (Self, Vec<JobId>) {
         let mut state = Self::new(capacity);
         state.next_id = next_id;
+        for (name, max_running) in sweeps {
+            state.sweeps.insert(name, Sweep::new(max_running));
+        }
         let mut changed = Vec::new();
         for mut record in records {
             let id = record.id();
@@ -206,6 +253,19 @@ impl State {
                 state.next_id = id.next().unwrap_or(id);
             }
             state.jobs.insert(id, Job { record, env: None });
+        }
+        for job in state.jobs.values() {
+            let record = job.record();
+            if let (Some(name), Some(index)) = (record.sweep(), record.index()) {
+                let sweep = state
+                    .sweeps
+                    .entry(name.clone())
+                    .or_insert_with(|| Sweep::new(NonZeroU32::MAX));
+                sweep.jobs.insert(index, record.id());
+                if record.state().holds_reservation() {
+                    sweep.running += 1;
+                }
+            }
         }
         state.reserved = state
             .jobs
@@ -250,6 +310,57 @@ impl State {
         Ok(id)
     }
 
+    /// Queues the jobs `submits` as the sweep `name`, in order: the job at
+    /// position `i` has index `i`. At most `max_running` of them hold a
+    /// reservation at once. Nothing is queued when it fails.
+    ///
+    /// # Errors
+    ///
+    /// [`StateError::EmptySweep`], [`StateError::SweepExists`] (even when
+    /// every job of the earlier sweep is final), [`StateError::TooLarge`] for
+    /// the first job that needs more CPUs than the capacity, or
+    /// [`StateError::IdsExhausted`].
+    pub fn submit_sweep(
+        &mut self,
+        name: &SweepName,
+        max_running: NonZeroU32,
+        submits: &[Submit],
+        now_ms: u64,
+    ) -> Result<Vec<JobId>, StateError> {
+        if submits.is_empty() {
+            return Err(StateError::EmptySweep);
+        }
+        if self.sweeps.contains_key(name) {
+            return Err(StateError::SweepExists(name.clone()));
+        }
+        for submit in submits {
+            self.check_fits(submit.cpus())?;
+        }
+        let mut next = self.next_id;
+        let mut ids = Vec::with_capacity(submits.len());
+        for _ in submits {
+            ids.push(next);
+            next = next.next().ok_or(StateError::IdsExhausted)?;
+        }
+        let mut sweep = Sweep::new(max_running);
+        for (index, (submit, id)) in submits.iter().zip(&ids).enumerate() {
+            let record =
+                JobRecord::queued(*id, submit, now_ms).in_sweep(SweepJob::new(name.clone(), index));
+            self.jobs.insert(
+                *id,
+                Job {
+                    record,
+                    env: Some(submit.env().clone()),
+                },
+            );
+            self.queued.insert(*id);
+            sweep.jobs.insert(index, *id);
+        }
+        self.next_id = next;
+        self.sweeps.insert(name.clone(), sweep);
+        Ok(ids)
+    }
+
     /// The job `id`.
     pub fn job(&self, id: JobId) -> Option<&Job> {
         self.jobs.get(&id)
@@ -277,13 +388,22 @@ impl State {
     ///
     /// # Errors
     ///
-    /// [`StateError::UnknownTarget`] when no job has that id. Sweeps do not
-    /// exist yet, so sweep targets are always unknown.
+    /// [`StateError::UnknownTarget`] when no job or sweep matches. A sweep
+    /// resolves to its jobs in index order.
     pub fn resolve(&self, target: &Target) -> Result<Vec<JobId>, StateError> {
-        match target {
-            Target::Job(id) if self.jobs.contains_key(id) => Ok(vec![*id]),
-            _ => Err(StateError::UnknownTarget(target.clone())),
-        }
+        let found = match target {
+            Target::Job(id) => self.jobs.contains_key(id).then(|| vec![*id]),
+            Target::SweepJob(job) => self
+                .sweeps
+                .get(job.sweep())
+                .and_then(|sweep| sweep.jobs.get(&job.index()))
+                .map(|id| vec![*id]),
+            Target::Sweep(name) => self
+                .sweeps
+                .get(name)
+                .map(|sweep| sweep.jobs.values().copied().collect()),
+        };
+        found.ok_or_else(|| StateError::UnknownTarget(target.clone()))
     }
 
     /// Records that the running job `id` was spawned at `now_ms` as `process`,
@@ -336,6 +456,13 @@ impl State {
             .end_with_usage(end.into(), now_ms, exit, rusage)?;
         job.env = None;
         self.reserved -= job.cpus().get();
+        if let Some(sweep) = job
+            .record
+            .sweep()
+            .and_then(|name| self.sweeps.get_mut(name))
+        {
+            sweep.running -= 1;
+        }
         Ok(())
     }
 
@@ -459,17 +586,74 @@ impl State {
         Ok(())
     }
 
-    /// Forgets the queued job `id`, which was just submitted and could not be
-    /// stored. Its id is not reused.
-    pub(crate) fn withdraw(&mut self, id: JobId) {
-        if self
-            .jobs
-            .get(&id)
-            .is_some_and(|job| job.state() == JobState::Queued)
-        {
-            self.jobs.remove(&id);
-            self.queued.remove(&id);
+    /// The final jobs that ended at least `older_than_ms` before `now_ms`, or
+    /// every final job, by id.
+    pub fn finished(&self, older_than_ms: Option<u64>, now_ms: u64) -> Vec<JobId> {
+        let cutoff = now_ms.saturating_sub(older_than_ms.unwrap_or(0));
+        self.jobs
+            .values()
+            .filter(|job| {
+                job.state().is_final()
+                    && (older_than_ms.is_none()
+                        || job.record.ended_ms().is_some_and(|ended| ended <= cutoff))
+            })
+            .map(|job| job.record.id())
+            .collect()
+    }
+
+    /// Forgets the final jobs `ids`. Their ids are not reused. A sweep that
+    /// loses its last job is forgotten too.
+    ///
+    /// # Errors
+    ///
+    /// [`StateError::UnknownJob`], or [`StateError::NotFinal`] for the first
+    /// job that is not final; nothing is forgotten then.
+    pub fn forget(&mut self, ids: &[JobId]) -> Result<(), StateError> {
+        for id in ids {
+            let job = self.jobs.get(id).ok_or(StateError::UnknownJob(*id))?;
+            if !job.state().is_final() {
+                return Err(StateError::NotFinal {
+                    id: *id,
+                    state: job.state(),
+                });
+            }
         }
+        for id in ids {
+            let Some(job) = self.jobs.remove(id) else {
+                continue;
+            };
+            if let (Some(name), Some(index)) = (job.record.sweep(), job.record.index())
+                && let Some(sweep) = self.sweeps.get_mut(name)
+            {
+                sweep.jobs.remove(&index);
+                if sweep.jobs.is_empty() {
+                    self.sweeps.remove(name);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Forgets the queued job `id`, which was just submitted and could not be
+    /// stored. Its id is not reused. A sweep that loses its last job is
+    /// forgotten too, so its name can be submitted again.
+    pub(crate) fn withdraw(&mut self, id: JobId) {
+        let Some(job) = self.jobs.get(&id) else {
+            return;
+        };
+        if job.state() != JobState::Queued {
+            return;
+        }
+        if let (Some(name), Some(index)) = (job.record.sweep(), job.record.index())
+            && let Some(sweep) = self.sweeps.get_mut(name)
+        {
+            sweep.jobs.remove(&index);
+            if sweep.jobs.is_empty() {
+                self.sweeps.remove(name);
+            }
+        }
+        self.jobs.remove(&id);
+        self.queued.remove(&id);
     }
 
     fn check_fits(&self, cpus: NonZeroU32) -> Result<(), StateError> {
@@ -482,9 +666,22 @@ impl State {
         Ok(())
     }
 
-    /// The queued jobs in submit order, with the CPUs each needs.
-    pub(crate) fn queued(&self) -> impl Iterator<Item = (JobId, NonZeroU32)> + '_ {
-        self.queued.iter().map(|id| (*id, self.jobs[id].cpus()))
+    /// The queued jobs in submit order, with the CPUs each needs and the
+    /// sweep it belongs to.
+    pub(crate) fn queued(
+        &self,
+    ) -> impl Iterator<Item = (JobId, NonZeroU32, Option<&SweepName>)> + '_ {
+        self.queued.iter().map(|id| {
+            let record = self.jobs[id].record();
+            (*id, record.cpus(), record.sweep())
+        })
+    }
+
+    /// How many more jobs of `sweep` may hold a reservation.
+    pub(crate) fn sweep_slots(&self, sweep: &SweepName) -> u32 {
+        self.sweeps.get(sweep).map_or(u32::MAX, |sweep| {
+            sweep.max_running.get().saturating_sub(sweep.running)
+        })
     }
 
     /// Starts a queued job and reserves its CPUs. The scheduler only passes
@@ -494,6 +691,13 @@ impl State {
         assert!(self.queued.remove(&id), "scheduled jobs are queued");
         job.record.mark_running().expect("queued jobs can start");
         self.reserved += job.cpus().get();
+        if let Some(sweep) = job
+            .record
+            .sweep()
+            .and_then(|name| self.sweeps.get_mut(name))
+        {
+            sweep.running += 1;
+        }
         assert!(self.reserved <= self.capacity.get(), "scheduled jobs fit");
     }
 }

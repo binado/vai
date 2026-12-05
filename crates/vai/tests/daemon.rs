@@ -686,3 +686,59 @@ fn stopping_the_daemon_with_a_signal_does_not_wait_for_its_jobs() {
     });
     assert_eq!(home.state_of(id), "orphaned", "the job outlived its daemon");
 }
+
+#[test]
+fn clean_deletes_finished_jobs_and_never_reuses_their_ids() {
+    let home = Home::new();
+    let done = home.submit(&["--", "true"]);
+    home.ok(&["wait", &done.to_string()]);
+    let running = home.submit(&["--", "sleep", "30"]);
+    home.until("the job to run", || home.state_of(running) == "running");
+    let dir = |id: u64| home.state().join("jobs").join(id.to_string());
+    assert!(dir(done).is_dir());
+
+    assert_eq!(home.ok(&["clean", "--older-than", "1h"]), "", "too recent");
+    assert!(dir(done).is_dir());
+
+    assert_failure(
+        &home.vai(&["clean", &running.to_string()]),
+        1,
+        "job 2 is running, not finished",
+    );
+    assert_eq!(home.ok(&["clean"]), "1\n");
+    assert!(!dir(done).exists());
+    assert!(dir(running).is_dir(), "a running job is kept");
+    assert_failure(&home.vai(&["show", "1"]), 1, "there is no job or sweep `1`");
+    assert_eq!(home.ok(&["clean"]), "", "nothing left to clean");
+
+    home.ok(&["cancel", &running.to_string()]);
+    home.vai(&["wait", &running.to_string()]);
+    assert_eq!(home.ok(&["clean", "2"]), "2\n");
+    home.ok(&["daemon", "restart"]);
+    assert_eq!(
+        home.submit(&["--", "true"]),
+        3,
+        "ids survive cleaning and restarts"
+    );
+}
+
+#[test]
+fn a_wait_for_a_job_that_is_cleaned_meanwhile_is_an_error() {
+    let home = Home::new();
+    let failed = home.submit(&["--", "false"]);
+    home.vai(&["wait", &failed.to_string()]);
+    let running = home.submit(&["--", "sleep", "30"]);
+    home.until("the job to run", || home.state_of(running) == "running");
+
+    let wait = home
+        .command(&["wait", &failed.to_string(), &running.to_string()])
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    home.ok(&["clean", &failed.to_string()]);
+    home.ok(&["cancel", &running.to_string()]);
+
+    let output = wait.wait_with_output().unwrap();
+    assert_failure(&output, 1, "there is no job or sweep `1`");
+}

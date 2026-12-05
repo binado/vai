@@ -25,8 +25,8 @@ pub use job::{JobId, JobState};
 pub use provenance::{EnvEntry, GitRecord, Provenance};
 pub use record::{Exit, JobRecord, Process, Rusage, TransitionError};
 pub use request::{
-    Cancel, LogRange, LogStream, Logs, Pause, Request, Resubmit, Resume, Show, Shutdown, Status,
-    Submit, Wait,
+    Cancel, Clean, LogRange, LogStream, Logs, Pause, Request, Resubmit, Resume, Show, Shutdown,
+    Status, Submit, Wait,
 };
 pub use response::{RequestError, Response};
 pub use target::{SweepJob, SweepName, Target};
