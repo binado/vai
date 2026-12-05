@@ -750,19 +750,16 @@ fn only_allowlisted_variables_are_stored_in_full() {
         ],
     );
     let env = &record["provenance"]["env"];
-    assert_eq!(env["CUDA_VISIBLE_DEVICES"], json!({"value": "0,1"}));
-    assert_eq!(env["OMP_NUM_THREADS"], json!({"value": "3"}));
-    assert_eq!(env["KEPT"], json!({"value": "visible"}));
-    // SHA-256 of "s3cret".
-    assert_eq!(
-        env["MY_TOKEN"],
-        json!({"sha256": "1ec1c26b50d5d3c58d9583181af8076655fe00756bf7285940ba3670f99fcba0"})
-    );
+    assert_eq!(env["CUDA_VISIBLE_DEVICES"], json!("0,1"));
+    assert_eq!(env["OMP_NUM_THREADS"], json!("3"));
+    assert_eq!(env["KEPT"], json!("visible"));
+    assert!(env.get("MY_TOKEN").is_none(), "{env}");
 
     for entry in walk(&home.state()) {
         let bytes = std::fs::read(&entry).unwrap();
+        let text = String::from_utf8_lossy(&bytes);
         assert!(
-            !String::from_utf8_lossy(&bytes).contains("s3cret"),
+            !text.contains("s3cret") && !text.contains("MY_TOKEN"),
             "{} holds the secret",
             entry.display()
         );
@@ -780,34 +777,6 @@ fn walk(dir: &std::path::Path) -> Vec<PathBuf> {
         }
     }
     files
-}
-
-#[test]
-fn resubmitting_records_which_hashed_variables_changed() {
-    let home = Home::new();
-    let mut hold = home.command(&["submit", "--cpus", "4", "--", "sleep", "3"]);
-    assert!(hold.output().unwrap().status.success());
-    let mut queued = home.command(&["submit", "--cpus", "4", "--", "true"]);
-    queued.env("MY_TOKEN", "a").env("STEADY", "same");
-    assert!(queued.output().unwrap().status.success());
-
-    let lock = std::fs::read_to_string(home.state().join("daemon.lock")).unwrap();
-    assert!(
-        Command::new("kill")
-            .args(["-KILL", lock.trim()])
-            .status()
-            .unwrap()
-            .success()
-    );
-    assert_eq!(home.state_of(2), "stale");
-
-    let mut resubmit = home.command(&["resubmit", "2"]);
-    resubmit.env("MY_TOKEN", "b").env("STEADY", "same");
-    assert!(resubmit.output().unwrap().status.success());
-    let record = home.json(&["show", "2"]);
-    let changed = record["provenance"]["resubmit_changed"].as_array().unwrap();
-    assert!(changed.contains(&json!("MY_TOKEN")), "{changed:?}");
-    assert!(!changed.contains(&json!("STEADY")), "{changed:?}");
 }
 
 #[test]

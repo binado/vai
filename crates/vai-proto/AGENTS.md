@@ -32,20 +32,18 @@ on `serde` and `thiserror`: no tokio, no I/O, no CLI crates. `#![forbid(unsafe_c
   `PROTOCOL_VERSION` is unchanged (as it is for `SubmitSweep`, a new request an older daemon refuses as a bad request). Times are Unix milliseconds. Its state moves only
   through transition methods (`mark_running`, `record_spawn`, `end`, …), and one read
   from disk or the socket is refused when its fields contradict its state. `Process`
-  holds a pid that names one group (1 to `i32::MAX`, checked when read) and an opaque,
-  optional start time; `Exit` is
+  holds a pid that names one group (1 to `i32::MAX`, checked when read); `Exit` is
   `{"code": N}` or `{"signal": N}`. `Rusage` (peak RSS in bytes, user and system CPU
   microseconds) is set with `end_with_usage`, only for a spawned job that ended
   succeeded, failed or cancelled. It never holds the submitted environment, only
   `env_set`, the variables vai set, recorded by `record_spawn` (empty before the spawn).
 - **`SweepRecord`** — `sweeps/<name>.json`: name, `max_running` and the job ids in index order (never empty, checked when read). It holds no environment.
-- **`Provenance`**, **`EnvEntry`**, **`GitRecord`** — what the client captures at
-  submit time, carried by `Submit` and `Resubmit` (optional) and kept in
-  `JobRecord::provenance`. `EnvEntry` is `Value` or `Sha256` (64 lowercase hex digits,
-  checked); `GitRecord` is the commit, a dirty flag and an optional, possibly
-  truncated diff (only when dirty). `JobRecord::requeue` takes the resubmission's
-  provenance and records the names added, removed or hash-changed (`resubmit_changed`; a full/hashed mismatch is skipped). The
-  proto crate hashes nothing: the client does.
+- **`Provenance`**, **`GitRecord`** — what the client captures at submit time,
+  carried by `Submit` (optional) and kept in `JobRecord::provenance`. `Provenance`
+  holds the allowlisted environment as a plain name-to-value map (the client decides
+  which; nothing is hashed) and the checkout; `GitRecord` is the commit, a dirty flag
+  and an optional, possibly truncated diff (only when dirty). `JobRecord::requeue`
+  keeps the provenance of the submission.
 - **`ParseError`** — every `FromStr` and `Argv` error.
 
 ## Conventions

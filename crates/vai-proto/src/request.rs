@@ -412,8 +412,6 @@ pub struct Resubmit {
     targets: Vec<Target>,
     all_stale: bool,
     env: BTreeMap<String, String>,
-    #[serde(default)]
-    provenance: Option<Provenance>,
 }
 
 impl Resubmit {
@@ -423,7 +421,6 @@ impl Resubmit {
             targets,
             all_stale: false,
             env,
-            provenance: None,
         }
     }
 
@@ -433,17 +430,7 @@ impl Resubmit {
             targets: Vec::new(),
             all_stale: true,
             env,
-            provenance: None,
         }
-    }
-
-    /// What the client captured of the new environment. Only its environment
-    /// is used: the daemon records which hashed variables differ from the
-    /// submission.
-    #[must_use]
-    pub fn with_provenance(mut self, provenance: Provenance) -> Self {
-        self.provenance = Some(provenance);
-        self
     }
 
     /// The jobs and sweeps named.
@@ -459,11 +446,6 @@ impl Resubmit {
     /// The environment the jobs run with.
     pub fn env(&self) -> &BTreeMap<String, String> {
         &self.env
-    }
-
-    /// The new environment as it is recorded.
-    pub fn provenance(&self) -> Option<&Provenance> {
-        self.provenance.as_ref()
     }
 }
 

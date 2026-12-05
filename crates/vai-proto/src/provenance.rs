@@ -2,56 +2,6 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::ParseError;
-
-/// One variable of the environment a job was submitted with, as it is
-/// recorded: its value in full, or a SHA-256 hash of it, so that a change is
-/// detectable without the value being written to disk.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case", try_from = "RawEnvEntry")]
-pub enum EnvEntry {
-    /// The value.
-    Value(String),
-    /// The SHA-256 of the value, as 64 lowercase hexadecimal digits.
-    Sha256(String),
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum RawEnvEntry {
-    Value(String),
-    Sha256(String),
-}
-
-impl TryFrom<RawEnvEntry> for EnvEntry {
-    type Error = ParseError;
-
-    fn try_from(raw: RawEnvEntry) -> Result<Self, ParseError> {
-        match raw {
-            RawEnvEntry::Value(value) => Ok(Self::Value(value)),
-            RawEnvEntry::Sha256(hash) => Self::sha256(hash),
-        }
-    }
-}
-
-impl EnvEntry {
-    /// A variable recorded by its hash.
-    ///
-    /// # Errors
-    ///
-    /// [`ParseError::Sha256`] unless `hash` is 64 lowercase hexadecimal
-    /// digits.
-    pub fn sha256(hash: impl Into<String>) -> Result<Self, ParseError> {
-        let hash = hash.into();
-        let valid =
-            hash.len() == 64 && hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
-        if !valid {
-            return Err(ParseError::Sha256(hash));
-        }
-        Ok(Self::Sha256(hash))
-    }
-}
-
 /// What the client saw of the checkout its working directory is in when the
 /// job was queued. It is not proof of what ran.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -140,25 +90,22 @@ impl GitRecord {
     }
 }
 
-/// Where a job came from, captured by the client when it was submitted: its
-/// environment, with only some values in full, and its checkout.
+/// Where a job came from, captured by the client when it was submitted: the
+/// variables of its environment that are on an allowlist, and its checkout.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Provenance {
     #[serde(default)]
-    env: BTreeMap<String, EnvEntry>,
+    env: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     checkout_at_submission: Option<GitRecord>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    resubmit_changed: Vec<String>,
 }
 
 impl Provenance {
     /// Provenance with `env` and no checkout.
-    pub fn new(env: BTreeMap<String, EnvEntry>) -> Self {
+    pub fn new(env: BTreeMap<String, String>) -> Self {
         Self {
             env,
             checkout_at_submission: None,
-            resubmit_changed: Vec::new(),
         }
     }
 
@@ -170,7 +117,7 @@ impl Provenance {
     }
 
     /// The recorded environment.
-    pub fn env(&self) -> &BTreeMap<String, EnvEntry> {
+    pub fn env(&self) -> &BTreeMap<String, String> {
         &self.env
     }
 
@@ -178,38 +125,5 @@ impl Provenance {
     /// repository.
     pub fn checkout_at_submission(&self) -> Option<&GitRecord> {
         self.checkout_at_submission.as_ref()
-    }
-
-    /// The names of the variables added or removed by the latest
-    /// resubmission, and of the hashed ones whose hash differs, sorted.
-    pub fn resubmit_changed(&self) -> &[String] {
-        &self.resubmit_changed
-    }
-
-    /// Notes that a resubmission captured `env`: records the variables that
-    /// were added or removed, and the hashed ones whose hash differs. A
-    /// variable stored in full on one side and hashed on the other (the
-    /// allowlist changed) cannot be compared without hashing, so it is not
-    /// listed. Without `env`, nothing is known about the resubmission, so no
-    /// change is recorded.
-    pub(crate) fn resubmitted(&mut self, env: Option<&BTreeMap<String, EnvEntry>>) {
-        let Some(env) = env else {
-            self.resubmit_changed.clear();
-            return;
-        };
-        let changed = |name: &String| match (self.env.get(name), env.get(name)) {
-            (Some(EnvEntry::Sha256(old)), Some(EnvEntry::Sha256(new))) => old != new,
-            (Some(_), Some(_)) => false,
-            _ => true,
-        };
-        self.resubmit_changed = self
-            .env
-            .keys()
-            .chain(env.keys())
-            .collect::<std::collections::BTreeSet<_>>()
-            .into_iter()
-            .filter(|name| changed(name))
-            .cloned()
-            .collect();
     }
 }

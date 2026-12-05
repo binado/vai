@@ -119,8 +119,8 @@ impl JobRecord {
         self.session.as_deref()
     }
 
-    /// Where it came from: its environment (values outside the allowlist as
-    /// hashes) and its checkout at submission.
+    /// Where it came from: its allowlisted environment variables
+    /// and its checkout at submission.
     pub fn provenance(&self) -> Option<&Provenance> {
         self.provenance.as_deref()
     }
@@ -235,18 +235,14 @@ impl JobRecord {
         Ok(())
     }
 
-    /// Queues a stale job again. `resubmitted` is what the client captured
-    /// of the new environment; the record keeps the provenance of the
-    /// submission and notes which hashed variables changed since.
+    /// Queues a stale job again. The record keeps the provenance of the
+    /// submission.
     ///
     /// # Errors
     ///
     /// [`TransitionError`] unless it is stale.
-    pub fn requeue(&mut self, resubmitted: Option<&Provenance>) -> Result<(), TransitionError> {
+    pub fn requeue(&mut self) -> Result<(), TransitionError> {
         self.allow(JobState::Queued, &[JobState::Stale])?;
-        if let Some(provenance) = self.provenance.as_deref_mut() {
-            provenance.resubmitted(resubmitted.map(Provenance::env));
-        }
         self.state = JobState::Queued;
         Ok(())
     }
@@ -493,49 +489,38 @@ impl TryFrom<RawRecord> for JobRecord {
 #[serde(try_from = "RawProcess")]
 pub struct Process {
     pid: u32,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    start_time: Option<u64>,
 }
 
 #[derive(Deserialize)]
 struct RawProcess {
     pid: u32,
-    #[serde(default)]
-    start_time: Option<u64>,
 }
 
 impl TryFrom<RawProcess> for Process {
     type Error = ParseError;
 
     fn try_from(raw: RawProcess) -> Result<Self, ParseError> {
-        Self::new(raw.pid, raw.start_time)
+        Self::new(raw.pid)
     }
 }
 
 impl Process {
-    /// Process `pid`, which leads its own process group, started at
-    /// `start_time` as the operating system reports it, if it could be read.
+    /// Process `pid`, which leads its own process group.
     ///
     /// # Errors
     ///
     /// [`ParseError::Process`] when `pid` is 0 or too large to be a process
     /// id: signalling it would reach another group than the job's.
-    pub fn new(pid: u32, start_time: Option<u64>) -> Result<Self, ParseError> {
+    pub fn new(pid: u32) -> Result<Self, ParseError> {
         if pid == 0 || i32::try_from(pid).is_err() {
             return Err(ParseError::Process(pid));
         }
-        Ok(Self { pid, start_time })
+        Ok(Self { pid })
     }
 
     /// The process id, which is also the id of its process group.
     pub fn pid(&self) -> u32 {
         self.pid
-    }
-
-    /// When it started, in the operating system's own unit, if it was
-    /// known. Only compared with another reading of the same process.
-    pub fn start_time(&self) -> Option<u64> {
-        self.start_time
     }
 }
 

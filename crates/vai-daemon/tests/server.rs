@@ -472,7 +472,7 @@ async fn a_restarted_daemon_orphans_live_jobs_and_stales_queued_ones() {
     let mut orphan = JobRecord::queued(JobId::new(1), &submit, 0);
     orphan.mark_running().unwrap();
     orphan
-        .record_spawn(1, Process::new(pid, Some(12345)).unwrap(), BTreeMap::new())
+        .record_spawn(1, Process::new(pid).unwrap(), BTreeMap::new())
         .unwrap();
     store.write(&orphan).unwrap();
     store

@@ -23,7 +23,7 @@ pub use argv::Argv;
 pub use error::ParseError;
 pub use handshake::{Handshake, PROTOCOL_VERSION, VersionMismatch};
 pub use job::{JobId, JobState};
-pub use provenance::{EnvEntry, GitRecord, Provenance};
+pub use provenance::{GitRecord, Provenance};
 pub use record::{Exit, JobRecord, Process, Rusage, TransitionError};
 pub use request::{
     Cancel, Clean, LogRange, LogStream, Logs, Request, Resubmit, Show, Shutdown, Status, Submit,

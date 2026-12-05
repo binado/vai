@@ -1,13 +1,12 @@
-//! What the client records about where a job came from: its environment, with
-//! only an allowlist of values kept in full, and its git checkout.
+//! What the client records about where a job came from: the allowlisted
+//! variables of its environment, and its git checkout.
 
 use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-use sha2::{Digest, Sha256};
-use vai_proto::{EnvEntry, GitRecord, Provenance};
+use vai_proto::{GitRecord, Provenance};
 
 /// Variables whose values are stored in full, besides the prefixes below.
 const ALLOWED: &[&str] = &[
@@ -38,28 +37,21 @@ pub fn capture(cwd: &Path, env: &BTreeMap<String, String>) -> Provenance {
     }
 }
 
-/// `env` with each value outside the allowlist replaced by its hash.
-pub fn environment(env: &BTreeMap<String, String>) -> BTreeMap<String, EnvEntry> {
+/// The variables of `env` on the allowlist; the others are dropped.
+fn environment(env: &BTreeMap<String, String>) -> BTreeMap<String, String> {
     let extra: Vec<&str> = env
         .get(EXTRA_ALLOWED)
         .map(|names| names.split(',').map(str::trim).collect())
         .unwrap_or_default();
     env.iter()
-        .map(|(name, value)| {
-            let in_full = ALLOWED.contains(&name.as_str())
+        .filter(|(name, _)| {
+            ALLOWED.contains(&name.as_str())
                 || ALLOWED_PREFIXES
                     .iter()
                     .any(|prefix| name.starts_with(prefix))
-                || extra.contains(&name.as_str());
-            let entry = if in_full {
-                EnvEntry::Value(value.clone())
-            } else {
-                let digest = Sha256::digest(value.as_bytes());
-                let hex: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
-                EnvEntry::sha256(hex).expect("a SHA-256 is 64 hex digits")
-            };
-            (name.clone(), entry)
+                || extra.contains(&name.as_str())
         })
+        .map(|(name, value)| (name.clone(), value.clone()))
         .collect()
 }
 
