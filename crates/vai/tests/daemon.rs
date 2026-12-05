@@ -481,6 +481,22 @@ fn a_job_submitted_from_a_clean_checkout_records_its_commit() {
 }
 
 #[test]
+fn git_environment_variables_do_not_redirect_the_checkout() {
+    let home = Home::new();
+    let repo = repository();
+    let elsewhere = TempDir::new().unwrap();
+    let record = submit_from(
+        &home,
+        repo.path(),
+        &[("GIT_DIR", elsewhere.path().to_str().unwrap())],
+    );
+    assert_eq!(
+        record["provenance"]["checkout_at_submission"]["commit"],
+        head(repo.path())
+    );
+}
+
+#[test]
 fn a_dirty_checkout_records_its_diff_but_untracked_files_do_not_count() {
     let home = Home::new();
     let repo = repository();

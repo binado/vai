@@ -556,4 +556,11 @@ fn a_requeue_records_the_hashed_variables_that_changed() {
         ["ADDED", "GONE", "MY_TOKEN"],
         "a variable whose representation changed is not listed"
     );
+
+    record.mark_stale().unwrap();
+    record.requeue(None).unwrap();
+    assert!(
+        record.provenance().unwrap().resubmit_changed().is_empty(),
+        "a resubmission that says nothing about its environment reports no change"
+    );
 }

@@ -190,9 +190,8 @@ impl JobRecord {
     /// [`TransitionError`] unless it is stale.
     pub fn requeue(&mut self, resubmitted: Option<&Provenance>) -> Result<(), TransitionError> {
         self.allow(JobState::Queued, &[JobState::Stale])?;
-        if let (Some(provenance), Some(resubmitted)) = (self.provenance.as_deref_mut(), resubmitted)
-        {
-            provenance.resubmitted(resubmitted.env());
+        if let Some(provenance) = self.provenance.as_deref_mut() {
+            provenance.resubmitted(resubmitted.map(Provenance::env));
         }
         self.state = JobState::Queued;
         Ok(())

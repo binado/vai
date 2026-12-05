@@ -68,15 +68,19 @@ pub fn environment(env: &BTreeMap<String, String>) -> BTreeMap<String, EnvEntry>
 fn checkout(cwd: &Path, cap: usize) -> Option<GitRecord> {
     let commit = git(cwd, &["rev-parse", "HEAD"], usize::MAX)?;
     let commit = String::from_utf8(commit.0).ok()?.trim().to_owned();
-    let (status, _) = git(
+    // When these fail the commit is still known: the tree is reported as
+    // dirty, with whatever diff could be read.
+    let clean = git(
         cwd,
         &["status", "--porcelain", "--untracked-files=no"],
         usize::MAX,
-    )?;
-    if status.iter().all(u8::is_ascii_whitespace) {
+    )
+    .is_some_and(|(status, _)| status.iter().all(u8::is_ascii_whitespace));
+    if clean {
         return Some(GitRecord::clean(commit));
     }
-    let (diff, truncated) = git(cwd, &["diff", "HEAD", "--no-ext-diff", "--no-color"], cap)?;
+    let (diff, truncated) =
+        git(cwd, &["diff", "HEAD", "--no-ext-diff", "--no-color"], cap).unwrap_or_default();
     Some(GitRecord::dirty(
         commit,
         String::from_utf8_lossy(&diff),
@@ -91,6 +95,10 @@ fn git(cwd: &Path, args: &[&str], cap: usize) -> Option<(Vec<u8>, bool)> {
         .args(args)
         .current_dir(cwd)
         .env("GIT_OPTIONAL_LOCKS", "0")
+        // These would override `cwd` as the place to look.
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
