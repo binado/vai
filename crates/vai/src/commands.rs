@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use serde_json::json;
 use vai_daemon::{Config, DaemonError, Paths, serve, signal_stop};
 use vai_proto::{
-    Argv, Cancel, Clean, JobRecord, JobState, LogRange, LogStream, Logs, Request, Response,
+    Argv, Argvs, Cancel, Clean, JobRecord, JobState, LogRange, LogStream, Logs, Request, Response,
     Resubmit, Show, Shutdown, Status, Submit, SubmitSweep, SweepName, Target, Wait,
 };
 
@@ -53,6 +53,11 @@ pub(crate) fn environment() -> BTreeMap<String, String> {
     env
 }
 
+/// A duration in the milliseconds the protocol counts in, rounded down.
+pub(crate) fn millis(duration: Duration) -> u64 {
+    u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
+}
+
 /// The command as shell syntax, for listings.
 pub(crate) fn shown(argv: &Argv) -> String {
     vai_exec::render_shell(argv.words()).unwrap_or_else(|_| format!("{:?}", argv.words()))
@@ -65,17 +70,15 @@ pub fn submit(args: &jobs::Submit) -> Result<Exit, Error> {
     let argv = Argv::new(args.argv.clone())?;
     let cwd = std::env::current_dir().map_err(Error::CurrentDir)?;
     let env = environment();
-    let mut submit = Submit::new(argv, cwd.clone())
-        .with_provenance(provenance::capture(&cwd, &env))
-        .with_env(env)
-        .with_cpus(args.cpus)
-        .with_threads(args.threads);
-    if let Some(label) = &args.label {
-        submit = submit.with_label(label);
-    }
-    if let Some(session) = &args.session {
-        submit = submit.with_session(session);
-    }
+    let submit = Submit {
+        provenance: Some(provenance::capture(&cwd, &env)),
+        env,
+        cpus: args.cpus,
+        threads: args.threads,
+        label: args.label.clone(),
+        session: args.session.clone(),
+        ..Submit::new(argv, cwd)
+    };
     let mut client = Client::connect_or_start(&paths()?)?;
     match client.request(&Request::Submit(submit))? {
         Response::Submitted { id } if args.json => println!("{}", json!({ "id": id })),
@@ -103,17 +106,17 @@ fn submit_sweep(args: &jobs::Submit, name: &SweepName) -> Result<Exit, Error> {
         .collect::<Result<Vec<_>, _>>()?;
     let cwd = std::env::current_dir().map_err(Error::CurrentDir)?;
     let env = environment();
-    let mut sweep = SubmitSweep::new(name.clone(), argvs, cwd.clone())?
-        .with_provenance(provenance::capture(&cwd, &env))
-        .with_env(env)
-        .with_cpus(args.cpus)
-        .with_threads(args.threads);
-    if let Some(label) = &args.label {
-        sweep = sweep.with_label(label);
-    }
-    if let Some(session) = &args.session {
-        sweep = sweep.with_session(session);
-    }
+    let sweep = SubmitSweep {
+        name: name.clone(),
+        argvs: Argvs::new(argvs)?,
+        provenance: Some(provenance::capture(&cwd, &env)),
+        cwd,
+        env,
+        cpus: args.cpus,
+        threads: args.threads,
+        label: args.label.clone(),
+        session: args.session.clone(),
+    };
     let mut client = Client::connect_or_start(&paths()?)?;
     match client.request(&Request::SubmitSweep(sweep))? {
         Response::SweepSubmitted { sweep, ids } if args.json => {
@@ -130,13 +133,10 @@ fn submit_sweep(args: &jobs::Submit, name: &SweepName) -> Result<Exit, Error> {
 }
 
 pub fn ps(args: &jobs::Ps) -> Result<Exit, Error> {
-    let mut status = Status::all();
-    if let Some(target) = &args.target {
-        status = status.of(target.clone());
-    }
-    if let (false, Some(session)) = (args.all, &args.session) {
-        status = status.in_session(session);
-    }
+    let status = Status {
+        target: args.target.clone(),
+        session: args.session.clone().filter(|_| !args.all),
+    };
     let mut client = Client::connect_or_start(&paths()?)?;
     let jobs = match client.request(&Request::Status(status))? {
         Response::Jobs { jobs } => jobs,
@@ -221,7 +221,9 @@ pub fn show(args: &jobs::Show) -> Result<Exit, Error> {
 }
 
 fn show_job(client: &mut Client, target: &Target) -> Result<JobRecord, Error> {
-    match client.request(&Request::Show(Show::new(target.clone())))? {
+    match client.request(&Request::Show(Show {
+        target: target.clone(),
+    }))? {
         Response::Job { job } => Ok(*job),
         other => Err(unexpected(&other)),
     }
@@ -239,9 +241,11 @@ pub fn logs(args: &jobs::Logs) -> Result<Exit, Error> {
         Some(lines) => LogRange::Tail(lines as u64),
         None => LogRange::Offset(0),
     };
-    let request = Logs::new(args.target.clone())
-        .with_stream(stream)
-        .with_range(range);
+    let request = Logs {
+        target: args.target.clone(),
+        stream,
+        range,
+    };
     let mut offset = match client.request(&Request::Logs(request))? {
         Response::Logs { text, next_offset } => {
             write_stdout(text.as_bytes())?;
@@ -324,10 +328,11 @@ pub fn wait(args: &jobs::Wait) -> Result<Exit, Error> {
     let paths = paths()?;
     let deadline = args.timeout.map(|timeout| Instant::now() + timeout);
     let (jobs, timed_out) = loop {
-        let mut wait = Wait::new(args.targets.clone());
-        if let Some(deadline) = deadline {
-            wait = wait.with_timeout(deadline.saturating_duration_since(Instant::now()));
-        }
+        let wait = Wait {
+            targets: args.targets.clone(),
+            timeout_ms: deadline
+                .map(|deadline| millis(deadline.saturating_duration_since(Instant::now()))),
+        };
         let mut client = Client::connect_or_start(&paths)?;
         // A daemon that dies while we wait is restarted, and the wait resumes.
         match client.request(&Request::Wait(wait)) {
@@ -366,7 +371,9 @@ pub fn wait(args: &jobs::Wait) -> Result<Exit, Error> {
 
 pub fn cancel(args: &jobs::Targets) -> Result<Exit, Error> {
     let mut client = Client::connect_or_start(&paths()?)?;
-    match client.request(&Request::Cancel(Cancel::new(args.targets.clone())))? {
+    match client.request(&Request::Cancel(Cancel {
+        targets: args.targets.clone(),
+    }))? {
         Response::Cancelled { ids } => print_ids(&ids),
         other => return Err(unexpected(&other)),
     }
@@ -374,14 +381,10 @@ pub fn cancel(args: &jobs::Targets) -> Result<Exit, Error> {
 }
 
 pub fn clean(args: &jobs::Clean) -> Result<Exit, Error> {
-    let mut clean = if args.targets.is_empty() {
-        Clean::all()
-    } else {
-        Clean::of(args.targets.clone())
+    let clean = Clean {
+        targets: args.targets.clone(),
+        older_than_ms: args.older_than.map(millis),
     };
-    if let Some(age) = args.older_than {
-        clean = clean.older_than(age);
-    }
     let mut client = Client::connect_or_start(&paths()?)?;
     match client.request(&Request::Clean(clean))? {
         Response::Cleaned { ids } => print_ids(&ids),
@@ -392,10 +395,14 @@ pub fn clean(args: &jobs::Clean) -> Result<Exit, Error> {
 
 pub fn resubmit(args: &jobs::Resubmit) -> Result<Exit, Error> {
     let env = environment();
-    let request = if args.stale {
-        Resubmit::all_stale(env)
-    } else {
-        Resubmit::new(args.targets.clone(), env)
+    let request = Resubmit {
+        targets: if args.stale {
+            Vec::new()
+        } else {
+            args.targets.clone()
+        },
+        all_stale: args.stale,
+        env,
     };
     let mut client = Client::connect_or_start(&paths()?)?;
     match client.request(&Request::Resubmit(request))? {
@@ -462,12 +469,7 @@ fn stop(paths: &Paths, force: bool) -> Result<(), Error> {
         eprintln!("the daemon is not running");
         return Ok(());
     };
-    let shutdown = if force {
-        Shutdown::new().forced()
-    } else {
-        Shutdown::new()
-    };
-    match client.request(&Request::Shutdown(shutdown))? {
+    match client.request(&Request::Shutdown(Shutdown { force }))? {
         Response::ShuttingDown => {}
         other => return Err(unexpected(&other)),
     }
@@ -486,7 +488,7 @@ fn status(paths: &Paths) -> Result<Exit, Error> {
         println!("not running");
         return Ok(Exit::Code(1));
     };
-    let jobs = match client.request(&Request::Status(Status::all()))? {
+    let jobs = match client.request(&Request::Status(Status::default()))? {
         Response::Jobs { jobs } => jobs,
         other => return Err(unexpected(&other)),
     };

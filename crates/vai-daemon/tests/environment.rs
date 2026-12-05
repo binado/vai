@@ -5,9 +5,11 @@ use vai_proto::{Argv, JobId, JobRecord, Submit, Threads};
 
 fn record(cpus: u32, threads: Threads) -> JobRecord {
     let argv = Argv::new(vec!["true".to_owned()]).unwrap();
-    let submit = Submit::new(argv, "/".into())
-        .with_cpus(NonZeroU32::new(cpus).unwrap())
-        .with_threads(threads);
+    let submit = Submit {
+        cpus: NonZeroU32::new(cpus).unwrap(),
+        threads,
+        ..Submit::new(argv, "/".into())
+    };
     JobRecord::queued(JobId::new(7), &submit, 0)
 }
 

@@ -34,7 +34,7 @@ and release together.
 
 - Commit messages use conventional commits.
 - Code comments should not enforce invariants. Those should be enforced by the code design.
-- Keep the fields of public types private; public error types are `#[non_exhaustive]`.
+- Keep the fields of public types private, except requests and responses, which are plain data with public fields (never `#[non_exhaustive]`); public error types are `#[non_exhaustive]`.
 - Execution never goes through a shell. Commands are shown (logs, failure lines,
   progress) as shell syntax, quoted with the `shlex::try_*` API only (the plain
   quoting APIs are deprecated for security).

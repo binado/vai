@@ -8,6 +8,7 @@ on `serde` and `thiserror`: no tokio, no I/O, no CLI crates. `#![forbid(unsafe_c
 
 - **`Argv`** — a non-empty `Vec<String>`; (de)serializes as a JSON array and
   rejects `[]`.
+- **`Argvs`** — a non-empty `Vec<Argv>` (a sweep's commands); rejects `[]` with `EmptySweep`.
 - **`JobId`** — non-zero `u64` newtype; `FromStr` accepts ASCII digits only (no `+`), and neither it nor
   deserializing accepts 0. `next()` is `None` past `u64::MAX`.
 - **`JobState`** — the nine states of `DESIGN.md`'s diagram, `snake_case` in JSON;
@@ -19,10 +20,11 @@ on `serde` and `thiserror`: no tokio, no I/O, no CLI crates. `#![forbid(unsafe_c
 - **`Threads`** — `Auto` (default), `Count(NonZeroU32)`, `Off`; written `auto|N|off`.
 - **`Handshake`**, **`PROTOCOL_VERSION`** — `check(client_version)` compares only the
   protocol, never the releases; `VersionMismatch` says to run `vai daemon restart`.
-- **`Request`** — internally tagged on `"type"`: `Submit`, `SubmitSweep` (a name, one `Argv` per job and the settings they share; never empty, checked when read; `submits()` gives one `Submit` each), `Status`, `Wait`,
+- **`Request`** — internally tagged on `"type"`: `Submit`, `SubmitSweep` (a name, an `Argvs` (at least one `Argv`, checked when read) and the settings they share; `submits()` gives one `Submit` each), `Status`, `Wait`,
   `Cancel`, `Resubmit`, `Show`, `Logs` (`LogStream`, `LogRange::Tail|Offset`), `Clean` and
-  `Shutdown`, each a struct with private fields, a constructor, `with_*` builders and
-  accessors. `Wait`'s timeout travels as `timeout_ms`.
+  `Shutdown`. Requests and responses are plain data: public fields, no builders or
+  accessors, serde defaults for optional fields (`cpus` 1, `threads` auto). `Submit::new`
+  and `Logs::new` fill in those defaults. `Wait`'s timeout and `Clean`'s age travel as `timeout_ms` and `older_than_ms`.
 - **`Response`** — internally tagged on `"type"`, struct variants. `SweepSubmitted` answers `SubmitSweep` with the ids in index order. `Error` carries a
   `RequestError` (`#[non_exhaustive]`, tagged on `"kind"`), whose messages the CLI
   prints as they are.
@@ -54,5 +56,5 @@ on `serde` and `thiserror`: no tokio, no I/O, no CLI crates. `#![forbid(unsafe_c
 
 ## Testing
 
-`tests/proto.rs` round-trips each request through `serde_json`, checks that it is one
+`tests/proto.rs` round-trips each request and response through `serde_json`, checks that it is one
 line, and covers every parser's errors.
