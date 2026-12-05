@@ -6,27 +6,30 @@ use std::process::{Command, Stdio};
 
 use vai_proto::GitRecord;
 
-/// `HEAD` of the checkout `cwd` is in and whether its tracked files differ
-/// from it, or `None` when `cwd` is not in a repository, it has no commit,
-/// or `git` cannot be run. Untracked files do not make it dirty. When only
-/// `git status` fails, the checkout is reported as dirty.
-pub fn head(cwd: &Path) -> Option<(String, bool)> {
+/// The commit `HEAD` names in the checkout `cwd` is in, or `None` when `cwd`
+/// is not in a repository, it has no commit, or `git` cannot be run.
+pub fn commit(cwd: &Path) -> Option<String> {
     let commit = run(cwd, &["rev-parse", "HEAD"], usize::MAX)?;
-    let commit = String::from_utf8(commit.0).ok()?.trim().to_owned();
-    let clean = run(
+    Some(String::from_utf8(commit.0).ok()?.trim().to_owned())
+}
+
+/// Whether tracked files of the checkout `cwd` is in differ from `HEAD`
+/// (untracked files do not count), or `None` when `git status` fails.
+pub fn dirty(cwd: &Path) -> Option<bool> {
+    let (status, _) = run(
         cwd,
         &["status", "--porcelain", "--untracked-files=no"],
         usize::MAX,
-    )
-    .is_some_and(|(status, _)| status.iter().all(u8::is_ascii_whitespace));
-    Some((commit, !clean))
+    )?;
+    Some(!status.iter().all(u8::is_ascii_whitespace))
 }
 
-/// The checkout `cwd` is in, as [`head`] reads it, with `git diff HEAD` cut
-/// at `cap` bytes when it is dirty.
+/// The checkout `cwd` is in, with `git diff HEAD` cut at `cap` bytes when it
+/// is dirty, or `None` as [`commit`]. When only `git status` fails, the
+/// checkout is reported as dirty.
 pub fn checkout(cwd: &Path, cap: usize) -> Option<GitRecord> {
-    let (commit, dirty) = head(cwd)?;
-    if !dirty {
+    let commit = commit(cwd)?;
+    if !dirty(cwd).unwrap_or(true) {
         return Some(GitRecord::clean(commit));
     }
     // The commit is known even when the diff cannot be read.

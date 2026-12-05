@@ -866,3 +866,17 @@ fn resubmitting_a_stale_job_records_the_new_checkout_to_compare_with() {
     );
     assert_eq!(record["checkout_changed_before_start"], false);
 }
+
+#[test]
+fn a_status_that_fails_at_start_counts_as_changed_even_when_dirty_before() {
+    let repo = repository();
+    std::fs::write(repo.path().join("tracked.txt"), "edited\n").unwrap();
+    let record = run_after(repo.path(), || {
+        std::fs::write(repo.path().join(".git/index"), "corrupt").unwrap();
+    });
+    assert_eq!(
+        record["provenance"]["checkout_at_submission"]["dirty"],
+        true
+    );
+    assert_eq!(record["checkout_changed_before_start"], true);
+}

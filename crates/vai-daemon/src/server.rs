@@ -885,19 +885,28 @@ impl Daemon {
             return (children, failed);
         }
         let ids: Vec<JobId> = checks.iter().map(|check| check.id).collect();
-        let changed = tokio::task::spawn_blocking(move || {
+        let check = tokio::task::spawn_blocking(move || {
             checks.iter().map(Check::changed).collect::<Vec<_>>()
-        })
-        .await
-        // The check could not run: nothing says the checkout is the same.
-        .unwrap_or_else(|_| vec![true; ids.len()]);
+        });
+        // A stop does not wait for a slow git: the jobs that were not spawned
+        // yet end as cancelled instead.
+        let changed = tokio::select! {
+            changed = check => Some(
+                // The check could not run: nothing says the checkout is the same.
+                changed.unwrap_or_else(|_| vec![true; ids.len()]),
+            ),
+            () = self.stopped() => None,
+        };
         let mut shared = self.lock();
-        for (id, changed) in ids.into_iter().zip(changed) {
-            if shared.cancelling.contains(&id) {
-                shared.end(id, End::Failed, None, None);
+        let stopping = changed.is_none() || *self.stop.borrow();
+        let changed = changed.unwrap_or_default();
+        for (index, id) in ids.into_iter().enumerate() {
+            if stopping || shared.cancelling.contains(&id) {
+                shared.end(id, End::Cancelled, None, None);
                 failed = true;
                 continue;
             }
+            let changed = changed[index];
             if let Err(error) = shared.state.checkout_checked(id, changed) {
                 eprintln!("vai: {error}");
             }
@@ -962,9 +971,10 @@ struct Check {
 
 impl Check {
     /// Whether `HEAD` or the dirty flag differ now. A checkout that cannot be
-    /// read no longer matches.
+    /// read, `git status` failing included, no longer matches.
     fn changed(&self) -> bool {
-        git::head(&self.cwd) != Some((self.commit.clone(), self.dirty))
+        git::commit(&self.cwd).as_deref() != Some(self.commit.as_str())
+            || git::dirty(&self.cwd) != Some(self.dirty)
     }
 }
 
