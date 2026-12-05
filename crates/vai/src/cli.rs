@@ -44,6 +44,10 @@ pub enum Command {
     Wait(jobs::Wait),
     /// Cancel jobs.
     Cancel(jobs::Targets),
+    /// Hold queued jobs back from starting.
+    Pause(jobs::Targets),
+    /// Queue paused jobs again.
+    Resume(jobs::Targets),
     /// Run or control the daemon.
     Daemon(jobs::Daemon),
 }

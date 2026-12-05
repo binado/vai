@@ -17,12 +17,13 @@ neither `nix` nor `rustix` exposes `wait4`).
   `Cancellation::Signal` for one that holds CPUs. `restore(capacity, records,
   next_id, now, alive)` rebuilds the state after a restart (running → orphaned or
   lost, queued/paused → stale) and returns the ids whose record changed;
-  `check_resubmit` and `resubmit` queue a stale job again, and `withdraw` forgets a job
+  `pause` takes a queued job out of the queued set and `resume` puts it back (the set is ordered by id, so it keeps its submit position); `check_pause`/`check_resume` refuse without changing anything. `check_resubmit` and `resubmit` queue a stale job again, and `withdraw` forgets a job
   that was just submitted and could not be stored. Only `restore` can leave the reserved
   CPUs above a shrunk capacity; `start` asserts that scheduling never does.
 - **`schedule`** — `schedule(&mut State) -> Vec<Start>`: FIFO with backfill over the
   queued jobs. It decides with a local free-CPU count, then calls the crate-private
   `State::start` for each job it picked.
+- **`environment`** — `job_env(&JobRecord)`: the variables vai sets for a job (thread variables per `threads`, `CUDA_VISIBLE_DEVICES`, `VAI_JOB_ID`); pure. The server computes them at spawn, `process::spawn` applies them over the submitted environment, and they are recorded in the job's `env_set` with the process. `VAI_SWEEP*` belong here when sweeps arrive.
 - **`paths`** — `Paths`: `$XDG_STATE_HOME/vai` (absolute only) or
   `~/.local/state/vai`, and the files under it (`vai.sock`, `daemon.lock`,
   `daemon.log`, `next_id`, `jobs/<id>/{meta.json,stdout.log,stderr.log}`,
@@ -51,7 +52,7 @@ neither `nix` nor `rustix` exposes `wait4`).
 
 ## Not yet
 
-GPUs, sweeps and `max_running`, pause/resume, thread variables and provenance. Add each with its tests, following `DESIGN.md`.
+GPUs, sweeps and `max_running`, and provenance. Add each with its tests, following `DESIGN.md`.
 
 ## Testing
 

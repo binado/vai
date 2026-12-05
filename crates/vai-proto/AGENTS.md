@@ -34,7 +34,8 @@ on `serde` and `thiserror`: no tokio, no I/O, no CLI crates. `#![forbid(unsafe_c
   optional start time; `Exit` is
   `{"code": N}` or `{"signal": N}`. `Rusage` (peak RSS in bytes, user and system CPU
   microseconds) is set with `end_with_usage`, only for a spawned job that ended
-  succeeded, failed or cancelled. It never holds the environment.
+  succeeded, failed or cancelled. It never holds the submitted environment, only
+  `env_set`, the variables vai set, recorded by `record_spawn` (empty before the spawn).
 - **`ParseError`** — every `FromStr` and `Argv` error.
 
 ## Conventions

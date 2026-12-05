@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 
@@ -37,7 +38,10 @@ pub struct JobRecord {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     exit: Option<Exit>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    rusage: Option<Rusage>,
+    // Boxed so that a record, and every response holding one, stays small.
+    rusage: Option<Box<Rusage>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    env_set: BTreeMap<String, String>,
 }
 
 impl JobRecord {
@@ -58,6 +62,7 @@ impl JobRecord {
             process: None,
             exit: None,
             rusage: None,
+            env_set: BTreeMap::new(),
         }
     }
 
@@ -130,7 +135,13 @@ impl JobRecord {
     /// the daemon that ran it. A job that could not start, was cancelled
     /// before it started, or was lost has none.
     pub fn rusage(&self) -> Option<Rusage> {
-        self.rusage
+        self.rusage.as_deref().copied()
+    }
+
+    /// The environment variables vai set for it, on top of the submitted
+    /// environment. Empty until it is spawned.
+    pub fn env_set(&self) -> &BTreeMap<String, String> {
+        &self.env_set
     }
 
     /// Starts a queued job: it holds CPUs from now on, but has no process yet.
@@ -144,18 +155,47 @@ impl JobRecord {
         Ok(())
     }
 
-    /// Records that a running job was spawned at `now_ms` as `process`.
+    /// Records that a running job was spawned at `now_ms` as `process`, with
+    /// `env_set` the variables vai set for it.
     ///
     /// # Errors
     ///
     /// [`TransitionError`] unless it is running and was not spawned yet.
-    pub fn record_spawn(&mut self, now_ms: u64, process: Process) -> Result<(), TransitionError> {
+    pub fn record_spawn(
+        &mut self,
+        now_ms: u64,
+        process: Process,
+        env_set: BTreeMap<String, String>,
+    ) -> Result<(), TransitionError> {
         self.allow(JobState::Running, &[JobState::Running])?;
         if self.process.is_some() {
             return Err(self.refuse(JobState::Running));
         }
         self.started_ms = Some(now_ms);
         self.process = Some(process);
+        self.env_set = env_set;
+        Ok(())
+    }
+
+    /// Holds a queued job back from starting.
+    ///
+    /// # Errors
+    ///
+    /// [`TransitionError`] unless it is queued.
+    pub fn pause(&mut self) -> Result<(), TransitionError> {
+        self.allow(JobState::Paused, &[JobState::Queued])?;
+        self.state = JobState::Paused;
+        Ok(())
+    }
+
+    /// Queues a paused job again.
+    ///
+    /// # Errors
+    ///
+    /// [`TransitionError`] unless it is paused.
+    pub fn resume(&mut self) -> Result<(), TransitionError> {
+        self.allow(JobState::Queued, &[JobState::Paused])?;
+        self.state = JobState::Queued;
         Ok(())
     }
 
@@ -248,7 +288,7 @@ impl JobRecord {
         self.state = to;
         self.ended_ms = Some(now_ms);
         self.exit = exit;
-        self.rusage = rusage;
+        self.rusage = rusage.map(Box::new);
         Ok(())
     }
 
@@ -276,6 +316,9 @@ impl JobRecord {
             && self.ended_ms.is_none()
             && self.exit.is_none()
             && self.rusage.is_none();
+        if self.process.is_none() && !self.env_set.is_empty() {
+            return Some("a job without a process has no environment set".to_owned());
+        }
         match state {
             JobState::Queued | JobState::Paused | JobState::Stale if !unstarted => {
                 Some(format!("a {state} job has not started, ended or exited"))
@@ -382,7 +425,9 @@ struct RawRecord {
     #[serde(default)]
     exit: Option<Exit>,
     #[serde(default)]
-    rusage: Option<Rusage>,
+    rusage: Option<Box<Rusage>>,
+    #[serde(default)]
+    env_set: BTreeMap<String, String>,
 }
 
 impl TryFrom<RawRecord> for JobRecord {
@@ -404,6 +449,7 @@ impl TryFrom<RawRecord> for JobRecord {
             process: raw.process,
             exit: raw.exit,
             rusage: raw.rusage,
+            env_set: raw.env_set,
         };
         match record.contradiction() {
             Some(reason) => Err(reason),

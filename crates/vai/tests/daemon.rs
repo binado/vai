@@ -241,6 +241,58 @@ fn cancel_stops_a_running_job_and_a_queued_one() {
 }
 
 #[test]
+fn a_paused_job_stays_paused_until_resumed() {
+    let home = Home::new();
+    let blocker = home.submit(&["--cpus", "4", "--", "sleep", "30"]);
+    let held = home.submit(&["--cpus", "4", "--", "true"]);
+    home.until("the blocker to run", || home.state_of(blocker) == "running");
+
+    assert_eq!(home.ok(&["pause", "2"]), "2\n");
+    assert_eq!(home.state_of(held), "paused");
+    assert_eq!(home.ok(&["cancel", "1"]), "1\n");
+    home.vai(&["wait", "1"]);
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(home.state_of(held), "paused", "freed CPUs do not start it");
+    assert!(home.ok(&["ps"]).contains("paused"));
+
+    assert_eq!(home.ok(&["resume", "2"]), "2\n");
+    home.ok(&["wait", "2"]);
+    assert_eq!(home.state_of(held), "succeeded");
+
+    let again = home.submit(&["--cpus", "4", "--", "sleep", "30"]);
+    let other = home.submit(&["--cpus", "4", "--", "true"]);
+    home.until("the sleeper to run", || home.state_of(again) == "running");
+    home.ok(&["pause", &other.to_string()]);
+    assert_eq!(
+        home.ok(&["cancel", &other.to_string()]),
+        format!("{other}\n")
+    );
+    assert_eq!(home.state_of(other), "cancelled");
+}
+
+#[test]
+fn pause_and_resume_refusals_name_the_problem() {
+    let home = Home::new();
+    home.submit(&["--", "true"]);
+    home.ok(&["wait", "1"]);
+    assert_failure(
+        &home.vai(&["pause", "1"]),
+        1,
+        "job 1 is succeeded, not queued",
+    );
+    assert_failure(
+        &home.vai(&["resume", "1"]),
+        1,
+        "job 1 is succeeded, not paused",
+    );
+    assert_failure(
+        &home.vai(&["pause", "9"]),
+        1,
+        "there is no job or sweep `9`",
+    );
+}
+
+#[test]
 fn refusals_name_the_problem() {
     let home = Home::new();
     assert_failure(&home.vai(&["show", "9"]), 1, "there is no job or sweep `9`");
