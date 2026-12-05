@@ -212,28 +212,6 @@ impl JobRecord {
         Ok(())
     }
 
-    /// Holds a queued job back from starting.
-    ///
-    /// # Errors
-    ///
-    /// [`TransitionError`] unless it is queued.
-    pub fn pause(&mut self) -> Result<(), TransitionError> {
-        self.allow(JobState::Paused, &[JobState::Queued])?;
-        self.state = JobState::Paused;
-        Ok(())
-    }
-
-    /// Queues a paused job again.
-    ///
-    /// # Errors
-    ///
-    /// [`TransitionError`] unless it is paused.
-    pub fn resume(&mut self) -> Result<(), TransitionError> {
-        self.allow(JobState::Queued, &[JobState::Paused])?;
-        self.state = JobState::Queued;
-        Ok(())
-    }
-
     /// Marks a job that was running when the daemon died, and whose process
     /// is still there, as orphaned.
     ///
@@ -246,13 +224,13 @@ impl JobRecord {
         Ok(())
     }
 
-    /// Marks a queued or paused job, whose environment is gone, as stale.
+    /// Marks a queued job, whose environment is gone, as stale.
     ///
     /// # Errors
     ///
-    /// [`TransitionError`] unless it is queued or paused.
+    /// [`TransitionError`] unless it is queued.
     pub fn mark_stale(&mut self) -> Result<(), TransitionError> {
-        self.allow(JobState::Stale, &[JobState::Queued, JobState::Paused])?;
+        self.allow(JobState::Stale, &[JobState::Queued])?;
         self.state = JobState::Stale;
         Ok(())
     }
@@ -308,7 +286,6 @@ impl JobRecord {
         let from: &[JobState] = match to {
             JobState::Cancelled => &[
                 JobState::Queued,
-                JobState::Paused,
                 JobState::Stale,
                 JobState::Running,
                 JobState::Orphaned,
@@ -363,7 +340,7 @@ impl JobRecord {
             return Some("a job without a process has no environment set".to_owned());
         }
         match state {
-            JobState::Queued | JobState::Paused | JobState::Stale if !unstarted => {
+            JobState::Queued | JobState::Stale if !unstarted => {
                 Some(format!("a {state} job has not started, ended or exited"))
             }
             JobState::Running | JobState::Orphaned

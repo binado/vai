@@ -6,9 +6,9 @@ use std::time::Duration;
 use serde_json::json;
 use vai_proto::{
     Argv, Cancel, Clean, EnvEntry, Exit, GitRecord, Handshake, JobId, JobRecord, JobState,
-    LogRange, LogStream, Logs, ParseError, Pause, Process, Provenance, Request, RequestError,
-    Response, Resubmit, Resume, Rusage, Show, Shutdown, Status, Submit, SubmitSweep, SweepJob,
-    SweepName, SweepRecord, Target, Threads, Wait,
+    LogRange, LogStream, Logs, ParseError, Process, Provenance, Request, RequestError, Response,
+    Resubmit, Rusage, Show, Shutdown, Status, Submit, SubmitSweep, SweepJob, SweepName,
+    SweepRecord, Target, Threads, Wait,
 };
 
 fn argv(words: &[&str]) -> Argv {
@@ -60,7 +60,7 @@ fn job_ids_are_digits_only() {
 fn final_states_and_reservations_follow_the_state_diagram() {
     use JobState::*;
     let all = [
-        Queued, Paused, Running, Succeeded, Failed, Cancelled, Orphaned, Lost, Stale,
+        Queued, Running, Succeeded, Failed, Cancelled, Orphaned, Lost, Stale,
     ];
     let finals: Vec<_> = all.into_iter().filter(|state| state.is_final()).collect();
     assert_eq!(finals, [Succeeded, Failed, Cancelled, Lost]);
@@ -331,20 +331,6 @@ fn status_wait_and_cancel_round_trip() {
 }
 
 #[test]
-fn pause_and_resume_round_trip() {
-    let targets = vec![Target::Job(JobId::new(3)), "grid".parse().unwrap()];
-
-    let value = round_trip(&Request::Pause(Pause::new(targets.clone())));
-    assert_eq!(value["type"], "pause");
-    assert_eq!(value["targets"], json!(["3", "grid"]));
-
-    let value = round_trip(&Request::Resume(Resume::new(targets.clone())));
-    assert_eq!(value["type"], "resume");
-    assert_eq!(Resume::new(targets.clone()).targets(), targets);
-    assert_eq!(Pause::new(targets.clone()).targets(), targets);
-}
-
-#[test]
 fn clean_round_trips_with_its_age_in_milliseconds() {
     let value = round_trip(&Request::Clean(Clean::all()));
     assert_eq!(value["type"], "clean");
@@ -526,8 +512,6 @@ fn responses_round_trip() {
     });
     assert_eq!(value["timed_out"], true);
     response_round_trip(&Response::Cancelled { ids: vec![id] });
-    response_round_trip(&Response::Paused { ids: vec![id] });
-    response_round_trip(&Response::Resumed { ids: vec![id] });
     response_round_trip(&Response::Resubmitted { ids: vec![id] });
     let value = response_round_trip(&Response::Cleaned { ids: vec![id] });
     assert_eq!(value["type"], "cleaned");
