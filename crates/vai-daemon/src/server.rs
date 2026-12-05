@@ -721,6 +721,15 @@ impl Daemon {
         }
         for start in schedule(&mut shared.state) {
             let id = start.id();
+            // The record says running before the process exists, so a crash
+            // in between restores the job as lost, never as queued.
+            if let Err(error) = shared.persist(id) {
+                eprintln!("vai: job {id} failed to start: {error}");
+                note_spawn_failure(&shared.store.paths().stderr(id), &error);
+                shared.end(id, End::Failed, None);
+                failed = true;
+                continue;
+            }
             let job = shared.state.job(id).expect("started jobs exist");
             let env = job.env().cloned().unwrap_or_default();
             match process::spawn(&shared.store, job.record(), &env) {
@@ -810,7 +819,7 @@ async fn send(
     write.flush().await
 }
 
-fn note_spawn_failure(path: &Path, error: &io::Error) {
+fn note_spawn_failure(path: &Path, error: &impl std::fmt::Display) {
     if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(path) {
         let _ = writeln!(file, "vai: failed to start: {error}");
     }
