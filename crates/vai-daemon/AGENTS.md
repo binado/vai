@@ -2,9 +2,8 @@
 
 The daemon, built bottom-up from `DESIGN.md`: the state and the scheduling policy
 (pure, tested with plain `#[test]`s), the store, process handling, and the tokio
-server. Unix only. `#![forbid(unsafe_code)]`: platform calls go through `nix`,
-`rustix` (Linux), `libproc` (macOS) and `wait4` (reaping a job's leader with its rusage;
-neither `nix` nor `rustix` exposes `wait4`).
+server. Unix only. `#![forbid(unsafe_code)]`: platform calls go through `nix`
+and `wait4` (reaping a job's leader with its rusage; `nix` does not expose `wait4`).
 
 ## Modules
 
@@ -40,11 +39,9 @@ neither `nix` nor `rustix` exposes `wait4`).
   `next_id` atomically (`.partial`, fsync, rename), `scan`s records and sweeps back (skipping
   and reporting bad ones), `remove`s a job's directory (record first) and `remove_sweep`s a sweep file (`clean` does so, under the lock, for a sweep that lost its last job), and opens the logs for appending.
 - **`process`** (private) — spawns a job (a `std` child, reaped by `reap` on a blocking thread with `wait4`) in its own process group with output on its
-  log files; reads a process's start time (`/proc/<pid>/stat` on Linux, `libproc` on
-  macOS); `alive`, `terminate` (SIGTERM, then SIGKILL after the grace).
-- **`watch`** (private) — waits for an orphan: the leader's exit on a blocking
-  thread (kqueue on macOS, pidfd + poll on Linux, both with a short timeout so a
-  stopping runtime is not held up), then probes the group.
+  log files; `alive`, `group_exists`, `terminate` (SIGTERM, then SIGKILL after the grace),
+  and `until_group_gone`, which probes a group on an interval: every 5 seconds for an orphan,
+  which the daemon cannot `wait` for.
 - **`server`** — `serve`/`run` with `Config` (`cpus`, `detached`, and test knobs
   `with_grace`, `with_group_probe`). It takes the `flock` on `daemon.lock` (and
   writes its pid), restores the state, binds the socket, and runs the connection
@@ -52,7 +49,7 @@ neither `nix` nor `rustix` exposes `wait4`).
   (`State`, `Store`, a `watch::Sender<JobState>` per job, the ids being cancelled)
   sits in a `std::sync::Mutex`, locked once per request or scheduling pass and never
   across an `.await`. A `Notify` wakes the scheduler; each spawned job gets a task
-  that waits for its child, each orphan one that waits for its group; a panic in one
+  that waits for its child, each orphan one that probes its group; a panic in one
   ends its job as failed (`spawn_job_task`). `SubmitSweep` writes `next_id`, every job's record, then the sweep file (jobs first: a crash between leaves jobs naming a sweep with no file, which restore runs uncapped, whereas a sweep file ahead of its jobs would reserve the name for nothing), and withdraws the whole sweep (state and files) if any write fails; `run` restores with the scanned sweeps' caps. A job's record is written as running before its process is spawned, then again with the process; a failed first write ends the job as failed without spawning it. A cancelled job keeps its CPUs until its whole group is gone, and a
   shutdown stops scheduling before it cancels. SIGTERM and SIGINT stop the daemon
   and leave jobs running; `signal_stop` does the same to a daemon of any protocol.

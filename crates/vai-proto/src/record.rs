@@ -516,49 +516,38 @@ impl TryFrom<RawRecord> for JobRecord {
 #[serde(try_from = "RawProcess")]
 pub struct Process {
     pid: u32,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    start_time: Option<u64>,
 }
 
 #[derive(Deserialize)]
 struct RawProcess {
     pid: u32,
-    #[serde(default)]
-    start_time: Option<u64>,
 }
 
 impl TryFrom<RawProcess> for Process {
     type Error = ParseError;
 
     fn try_from(raw: RawProcess) -> Result<Self, ParseError> {
-        Self::new(raw.pid, raw.start_time)
+        Self::new(raw.pid)
     }
 }
 
 impl Process {
-    /// Process `pid`, which leads its own process group, started at
-    /// `start_time` as the operating system reports it, if it could be read.
+    /// Process `pid`, which leads its own process group.
     ///
     /// # Errors
     ///
     /// [`ParseError::Process`] when `pid` is 0 or too large to be a process
     /// id: signalling it would reach another group than the job's.
-    pub fn new(pid: u32, start_time: Option<u64>) -> Result<Self, ParseError> {
+    pub fn new(pid: u32) -> Result<Self, ParseError> {
         if pid == 0 || i32::try_from(pid).is_err() {
             return Err(ParseError::Process(pid));
         }
-        Ok(Self { pid, start_time })
+        Ok(Self { pid })
     }
 
     /// The process id, which is also the id of its process group.
     pub fn pid(&self) -> u32 {
         self.pid
-    }
-
-    /// When it started, in the operating system's own unit, if it was
-    /// known. Only compared with another reading of the same process.
-    pub fn start_time(&self) -> Option<u64> {
-        self.start_time
     }
 }
 

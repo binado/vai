@@ -32,8 +32,7 @@ on `serde` and `thiserror`: no tokio, no I/O, no CLI crates. `#![forbid(unsafe_c
   `PROTOCOL_VERSION` is unchanged (as it is for `SubmitSweep`, a new request an older daemon refuses as a bad request). Times are Unix milliseconds. Its state moves only
   through transition methods (`mark_running`, `record_spawn`, `end`, …), and one read
   from disk or the socket is refused when its fields contradict its state. `Process`
-  holds a pid that names one group (1 to `i32::MAX`, checked when read) and an opaque,
-  optional start time; `Exit` is
+  holds a pid that names one group (1 to `i32::MAX`, checked when read); `Exit` is
   `{"code": N}` or `{"signal": N}`. `Rusage` (peak RSS in bytes, user and system CPU
   microseconds) is set with `end_with_usage`, only for a spawned job that ended
   succeeded, failed or cancelled. It never holds the submitted environment, only

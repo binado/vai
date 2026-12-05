@@ -26,7 +26,7 @@ use vai_proto::{
 use crate::environment::job_env;
 use crate::process::{self, GRACE};
 use crate::state::Cancellation;
-use crate::{End, Paths, State, StateError, Store, StoreError, schedule, watch as orphan};
+use crate::{End, Paths, State, StateError, Store, StoreError, schedule};
 
 /// How the daemon runs.
 #[derive(Clone, Debug)]
@@ -920,7 +920,7 @@ impl Daemon {
         // A cancelled job keeps its CPUs until its whole group is gone: the
         // leader may exit on SIGTERM while a descendant waits for SIGKILL.
         if self.lock().cancelling.contains(&id) {
-            process::until_group_gone(pgid).await;
+            process::until_group_gone(pgid, process::PROBE).await;
         }
         let (end, exit, rusage) = match reaped {
             Ok((status, rusage)) if status.success() => {
@@ -937,7 +937,8 @@ impl Daemon {
     }
 
     async fn orphan(self: Arc<Self>, id: JobId, process: Process) {
-        orphan::until_gone(process, self.config.group_probe).await;
+        let every = self.config.group_probe.unwrap_or(process::ORPHAN_PROBE);
+        process::until_group_gone(process.pid(), every).await;
         self.lock().end(id, End::Lost, None, None);
         self.wake.notify_one();
     }
