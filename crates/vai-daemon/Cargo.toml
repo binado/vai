@@ -1,6 +1,6 @@
 [package]
 name = "vai-daemon"
-description = "The vai daemon: job state, scheduling under a CPU budget, and storage"
+description = "The vai daemon: jobs scheduled under a shared CPU budget, stored on disk, served over a Unix socket"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,9 +8,25 @@ license.workspace = true
 repository.workspace = true
 readme = "README.md"
 exclude = ["AGENTS.md", "CLAUDE.md"]
-# Published once the vai binary runs the daemon.
-publish = false
+documentation = "https://docs.rs/vai-daemon"
+keywords = ["scheduler", "jobs", "daemon", "cpu"]
+categories = ["concurrency", "os::unix-apis"]
 
 [dependencies]
+nix = { version = "0.32", default-features = false, features = ["signal", "fs", "process"] }
+num_cpus = "1.17"
+serde = "1.0"
+serde_json = "1.0"
 thiserror = "2.0"
+tokio = { version = "1.47", features = ["io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
 vai-proto = { version = "0.3.0", path = "../vai-proto" }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libproc = "0.15"
+nix = { version = "0.32", default-features = false, features = ["event"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { version = "1.1", features = ["event", "process"] }
+
+[dev-dependencies]
+tempfile = "3.20"

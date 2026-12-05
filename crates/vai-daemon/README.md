@@ -1,11 +1,10 @@
 # vai-daemon
 
-The core of the [vai](https://github.com/binado/vai) job daemon: the job state, the
-scheduling policy that starts queued jobs under a shared CPU budget (FIFO with
-backfill), and where the daemon keeps its files.
-
-It is not published yet. There is no socket or process handling so far; see the
-repository's `DESIGN.md` for the plan.
+The [vai](https://github.com/binado/vai) job daemon: the job state, the scheduling
+policy that starts queued jobs under a shared CPU budget (FIFO with backfill), the
+job records and logs it keeps on disk, and the server that answers clients over a
+Unix socket and recovers its jobs after a crash. The `vai` binary runs it as
+`vai daemon`. Unix only.
 
 ## License
 

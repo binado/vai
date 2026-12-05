@@ -1,4 +1,6 @@
 mod cli;
+mod client;
+mod commands;
 mod error;
 mod execute;
 mod input;
@@ -24,6 +26,9 @@ fn main() {
         Ok(Exit::Success) => {}
         Ok(Exit::Failed(status)) => process::exit(exit_code(status)),
         Ok(Exit::Interrupted) => process::exit(INTERRUPTED),
+        Ok(Exit::Code(code)) => process::exit(code),
+        // The reader of a pipeline ended early, as in `vai logs -f | head`.
+        Err(Error::WriteStdout(error)) if error.kind() == std::io::ErrorKind::BrokenPipe => {}
         Err(error) => {
             style::error(error);
             process::exit(1);
@@ -34,7 +39,14 @@ fn main() {
 fn run(cli: &Cli) -> Result<Exit, Error> {
     match &cli.command {
         Command::Run(args) => run_batch(args),
-        planned => Err(Error::NotImplemented(planned.name())),
+        Command::Submit(args) => commands::submit(args),
+        Command::Resubmit(args) => commands::resubmit(args),
+        Command::Ps(args) => commands::ps(args),
+        Command::Show(args) => commands::show(args),
+        Command::Logs(args) => commands::logs(args),
+        Command::Wait(args) => commands::wait(args),
+        Command::Cancel(args) => commands::cancel(args),
+        Command::Daemon(args) => commands::daemon(args),
     }
 }
 

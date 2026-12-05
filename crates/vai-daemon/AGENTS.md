@@ -1,32 +1,63 @@
 # vai-daemon
 
-The daemon's core, built bottom-up from `DESIGN.md`. Today it has no socket, no
-processes and no async runtime: it is the state, the scheduling policy and the file
-layout, tested with plain `#[test]`s. Depends on `vai-proto` and `thiserror`.
-`publish = false` until the binary uses it. `#![forbid(unsafe_code)]`.
+The daemon, built bottom-up from `DESIGN.md`: the state and the scheduling policy
+(pure, tested with plain `#[test]`s), the store, process handling, and the tokio
+server. Unix only. `#![forbid(unsafe_code)]`: platform calls go through `nix`,
+`rustix` (Linux) and `libproc` (macOS).
 
 ## Modules
 
-- **`state`** — `State`: CPU capacity, ids counting from 1, jobs by id, and a set of
-  queued ids so a scheduling pass never walks finished jobs. `submit(cpus)` refuses a
-  job larger than the whole budget (`StateError::TooLarge`); `finish(id, End)`
-  releases the reservation of a `Running` or `Orphaned` job. `End` lists only final
-  states. The reserved CPUs never exceed the capacity; `start` asserts it.
+- **`state`** — `State`: CPU capacity, ids counting from 1, jobs by id (a
+  `JobRecord` plus, in memory only, the environment), and a set of queued ids so a
+  scheduling pass never walks finished jobs. Pure: callers pass `now_ms`.
+  `submit` refuses a job larger than the whole budget (`StateError::TooLarge`);
+  `finish(id, End, exit, now)` releases the reservation of a `Running` or `Orphaned`
+  job. `cancel` cancels a job that has not started, or returns
+  `Cancellation::Signal` for one that holds CPUs. `restore(capacity, records,
+  next_id, now, alive)` rebuilds the state after a restart (running → orphaned or
+  lost, queued/paused → stale) and returns the ids whose record changed;
+  `check_resubmit` and `resubmit` queue a stale job again, and `withdraw` forgets a job
+  that was just submitted and could not be stored. Only `restore` can leave the reserved
+  CPUs above a shrunk capacity; `start` asserts that scheduling never does.
 - **`schedule`** — `schedule(&mut State) -> Vec<Start>`: FIFO with backfill over the
   queued jobs. It decides with a local free-CPU count, then calls the crate-private
   `State::start` for each job it picked.
 - **`paths`** — `Paths`: `$XDG_STATE_HOME/vai` (absolute only) or
   `~/.local/state/vai`, and the files under it (`vai.sock`, `daemon.lock`,
-  `daemon.log`, `next_id`, `jobs/<id>`, `sweeps/<name>.json`). `from_vars` is pure;
-  `from_env` reads the process environment.
+  `daemon.log`, `next_id`, `jobs/<id>/{meta.json,stdout.log,stderr.log}`,
+  `sweeps/<name>.json`). `from_vars` is pure; `from_env` reads the process
+  environment.
+- **`store`** — `Store`: creates the directories (0700), writes `meta.json` and
+  `next_id` atomically (`.partial`, fsync, rename), `scan`s records back (skipping
+  and reporting bad ones), and opens the logs for appending.
+- **`process`** (private) — spawns a job in its own process group with output on its
+  log files; reads a process's start time (`/proc/<pid>/stat` on Linux, `libproc` on
+  macOS); `alive`, `terminate` (SIGTERM, then SIGKILL after the grace).
+- **`watch`** (private) — waits for an orphan: the leader's exit on a blocking
+  thread (kqueue on macOS, pidfd + poll on Linux, both with a short timeout so a
+  stopping runtime is not held up), then probes the group.
+- **`server`** — `serve`/`run` with `Config` (`cpus`, `detached`, and test knobs
+  `with_grace`, `with_group_probe`). It takes the `flock` on `daemon.lock` (and
+  writes its pid), restores the state, binds the socket, and runs the connection
+  loop, the scheduler loop and the signal handler under `try_join!`. `Shared`
+  (`State`, `Store`, a `watch::Sender<JobState>` per job, the ids being cancelled)
+  sits in a `std::sync::Mutex`, locked once per request or scheduling pass and never
+  across an `.await`. A `Notify` wakes the scheduler; each spawned job gets a task
+  that waits for its child, each orphan one that waits for its group; a panic in one
+  ends its job as failed (`spawn_job_task`). A cancelled job keeps its CPUs until its whole group is gone, and a
+  shutdown stops scheduling before it cancels. SIGTERM and SIGINT stop the daemon
+  and leave jobs running; `signal_stop` does the same to a daemon of any protocol.
 
 ## Not yet
 
-GPUs, sweep `max_running`, pause/resume, cancelling queued jobs, persistence,
-recovery, the two tokio loops and spawning. Add each with its tests, following
-`DESIGN.md`.
+GPUs, sweeps and `max_running`, pause/resume, thread variables, provenance and
+rusage. Add each with its tests, following `DESIGN.md`.
 
 ## Testing
 
-`tests/schedule.rs` drives `State` and `schedule` directly; `tests/paths.rs` calls
-`Paths::from_vars`, never mutating the process environment.
+`tests/schedule.rs` drives `State` and `schedule` directly, `restore` with a fake
+`alive`; `tests/paths.rs` calls `Paths::from_vars`, never mutating the process
+environment; `tests/store.rs` uses a tempdir. `tests/server.rs` runs `run` in-process
+on a tempdir under `/tmp` (short socket paths) with a short grace and group probe,
+and talks to it over the socket; its restart test writes the records a dead daemon
+would have left.

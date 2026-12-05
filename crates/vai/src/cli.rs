@@ -30,39 +30,22 @@ pub enum Command {
         override_usage = "vai run [INPUT] [-j <N>] [--keep-going] [--progress] [--log-dir <DIR>]"
     )]
     Run(RunArgs),
-    /// Queue a job with the daemon (not implemented yet).
-    Submit(planned::Submit),
-    /// Queue stale jobs again, capturing the environment anew (not implemented yet).
-    Resubmit(planned::Resubmit),
-    /// List jobs (not implemented yet).
-    Ps(planned::Ps),
-    /// Show a job's record (not implemented yet).
-    Show(planned::Show),
-    /// Show a job's output (not implemented yet).
-    Logs(planned::Logs),
-    /// Wait for jobs to finish (not implemented yet).
-    Wait(planned::Wait),
-    /// Cancel jobs (not implemented yet).
-    Cancel(planned::Targets),
-    /// Run or control the daemon (not implemented yet).
-    Daemon(planned::Daemon),
-}
-
-impl Command {
-    /// The subcommand's name, as typed.
-    pub fn name(&self) -> &'static str {
-        match self {
-            Self::Run(_) => "run",
-            Self::Submit(_) => "submit",
-            Self::Resubmit(_) => "resubmit",
-            Self::Ps(_) => "ps",
-            Self::Show(_) => "show",
-            Self::Logs(_) => "logs",
-            Self::Wait(_) => "wait",
-            Self::Cancel(_) => "cancel",
-            Self::Daemon(_) => "daemon",
-        }
-    }
+    /// Queue a job with the daemon.
+    Submit(jobs::Submit),
+    /// Queue stale jobs again, capturing the environment anew.
+    Resubmit(jobs::Resubmit),
+    /// List jobs.
+    Ps(jobs::Ps),
+    /// Show a job's record.
+    Show(jobs::Show),
+    /// Show a job's output.
+    Logs(jobs::Logs),
+    /// Wait for jobs to finish.
+    Wait(jobs::Wait),
+    /// Cancel jobs.
+    Cancel(jobs::Targets),
+    /// Run or control the daemon.
+    Daemon(jobs::Daemon),
 }
 
 /// Arguments of `vai run`.
@@ -171,13 +154,8 @@ impl RunArgs {
     }
 }
 
-/// The daemon's subcommands, parsed so their surface can be reviewed, and
-/// read once the daemon exists.
-pub mod planned {
-    // Whether these fields count as dead code depends on the toolchain (clap's
-    // derive reads them in some versions), so `expect` would fail on one of them.
-    #![allow(dead_code, reason = "read once the daemon exists")]
-
+/// The arguments of the subcommands that talk to the daemon.
+pub mod jobs {
     use super::*;
 
     /// Arguments of `vai submit`.
@@ -198,6 +176,10 @@ pub mod planned {
         /// The session that submits the job.
         #[arg(long, value_name = "ID", env = "VAI_SESSION")]
         pub session: Option<String>,
+
+        /// Print `{"id": N}` instead of the id.
+        #[arg(long)]
+        pub json: bool,
 
         /// Submit every line of standard input as one job of this sweep.
         #[arg(long, value_name = "NAME")]
@@ -239,6 +221,10 @@ pub mod planned {
         /// Jobs of every session, not only the caller's.
         #[arg(long)]
         pub all: bool,
+
+        /// The caller's session; without one, or with `--all`, every job is listed.
+        #[arg(long, value_name = "ID", env = "VAI_SESSION")]
+        pub session: Option<String>,
 
         /// Print JSON.
         #[arg(long)]
@@ -303,6 +289,14 @@ pub mod planned {
         /// Without one, run the daemon in the foreground.
         #[command(subcommand)]
         pub action: Option<DaemonAction>,
+
+        /// The CPU budget shared by all jobs. Defaults to the number of physical cores.
+        #[arg(long, value_name = "N", env = "VAI_CPUS", global = true)]
+        pub cpus: Option<NonZeroU32>,
+
+        /// Leave the terminal's session first; used when a client starts the daemon.
+        #[arg(long, hide = true)]
+        pub detach: bool,
     }
 
     /// What `vai daemon` does.
@@ -318,7 +312,7 @@ pub mod planned {
         },
         /// Stop and start the daemon.
         Restart,
-        /// Say whether the daemon runs, and its version.
+        /// Say whether the daemon runs, and how many jobs it holds.
         Status,
     }
 }

@@ -84,9 +84,29 @@ impl Paths {
         self.root.join("next_id")
     }
 
+    /// The directory holding one directory per job.
+    pub fn jobs(&self) -> PathBuf {
+        self.root.join("jobs")
+    }
+
     /// The directory of job `id`, holding `meta.json` and its logs.
     pub fn job(&self, id: JobId) -> PathBuf {
-        self.root.join("jobs").join(id.to_string())
+        self.jobs().join(id.to_string())
+    }
+
+    /// The record of job `id`.
+    pub fn meta(&self, id: JobId) -> PathBuf {
+        self.job(id).join("meta.json")
+    }
+
+    /// The standard output of job `id`.
+    pub fn stdout(&self, id: JobId) -> PathBuf {
+        self.job(id).join("stdout.log")
+    }
+
+    /// The standard error of job `id`.
+    pub fn stderr(&self, id: JobId) -> PathBuf {
+        self.job(id).join("stderr.log")
     }
 
     /// The record of sweep `name`.

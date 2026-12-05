@@ -20,6 +20,10 @@ pub enum ParseError {
     #[error("`{0}` is not `auto`, `off` or a positive number of threads")]
     Threads(String),
 
+    /// Not a process id a job can have.
+    #[error("`{0}` cannot be the process id of a job")]
+    Process(u32),
+
     /// An argv without a program.
     #[error("a command needs at least a program")]
     EmptyArgv,

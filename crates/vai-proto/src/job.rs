@@ -1,30 +1,54 @@
 use std::fmt;
+use std::num::NonZeroU64;
 use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
 use crate::ParseError;
 
-/// A job's id. Ids keep increasing and are never reused.
+/// A job's id. Ids start at 1, keep increasing and are never reused.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct JobId(u64);
+#[serde(into = "u64", try_from = "u64")]
+pub struct JobId(NonZeroU64);
 
 impl JobId {
     /// The id `value`.
+    ///
+    /// # Panics
+    ///
+    /// When `value` is 0. Use [`TryFrom<u64>`] for a number that was read.
     pub const fn new(value: u64) -> Self {
-        Self(value)
+        match NonZeroU64::new(value) {
+            Some(value) => Self(value),
+            None => panic!("job ids start at 1"),
+        }
     }
 
     /// The id as a number.
     pub const fn get(self) -> u64 {
-        self.0
+        self.0.get()
     }
 
-    /// The id after this one.
+    /// The id after this one, or `None` when there is none.
     #[must_use]
-    pub const fn next(self) -> Self {
-        Self(self.0 + 1)
+    pub fn next(self) -> Option<Self> {
+        self.0.checked_add(1).map(Self)
+    }
+}
+
+impl From<JobId> for u64 {
+    fn from(id: JobId) -> Self {
+        id.get()
+    }
+}
+
+impl TryFrom<u64> for JobId {
+    type Error = ParseError;
+
+    fn try_from(value: u64) -> Result<Self, ParseError> {
+        NonZeroU64::new(value)
+            .map(Self)
+            .ok_or_else(|| ParseError::JobId(value.to_string()))
     }
 }
 
@@ -42,15 +66,27 @@ impl FromStr for JobId {
         if text.is_empty() || !text.bytes().all(|byte| byte.is_ascii_digit()) {
             return Err(ParseError::JobId(text.to_owned()));
         }
-        text.parse()
-            .map(Self)
-            .map_err(|_| ParseError::JobId(text.to_owned()))
+        text.parse::<u64>()
+            .ok()
+            .and_then(|value| Self::try_from(value).ok())
+            .ok_or_else(|| ParseError::JobId(text.to_owned()))
     }
 }
 
-/// Where a job is in its life. See the state diagram in `DESIGN.md`.
+/// Where a job is in its life.
+///
+/// ```text
+/// queued ──▶ running ──▶ succeeded | failed | cancelled
+///    │          │
+///    │          └─ daemon dies ─▶ orphaned ──▶ lost | cancelled
+///    │
+///    └─ daemon dies ─▶ stale ──resubmit──▶ queued
+/// ```
+///
+/// A queued, paused or stale job can also be cancelled.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum JobState {
     /// Waiting for CPUs.
     Queued,
@@ -74,6 +110,21 @@ pub enum JobState {
 }
 
 impl JobState {
+    /// The state as written in JSON and shown to users.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Queued => "queued",
+            Self::Paused => "paused",
+            Self::Running => "running",
+            Self::Succeeded => "succeeded",
+            Self::Failed => "failed",
+            Self::Cancelled => "cancelled",
+            Self::Orphaned => "orphaned",
+            Self::Lost => "lost",
+            Self::Stale => "stale",
+        }
+    }
+
     /// Whether the job will never change state again.
     pub const fn is_final(self) -> bool {
         matches!(
@@ -82,8 +133,14 @@ impl JobState {
         )
     }
 
-    /// Whether the job holds CPUs and GPUs in the budget.
+    /// Whether the job holds CPUs in the budget.
     pub const fn holds_reservation(self) -> bool {
         matches!(self, Self::Running | Self::Orphaned)
+    }
+}
+
+impl fmt::Display for JobState {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
     }
 }

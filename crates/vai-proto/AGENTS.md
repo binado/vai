@@ -8,7 +8,8 @@ on `serde` and `thiserror`: no tokio, no I/O, no CLI crates. `#![forbid(unsafe_c
 
 - **`Argv`** — a non-empty `Vec<String>`; (de)serializes as a JSON array and
   rejects `[]`.
-- **`JobId`** — `u64` newtype; `FromStr` accepts ASCII digits only (no `+`).
+- **`JobId`** — non-zero `u64` newtype; `FromStr` accepts ASCII digits only (no `+`), and neither it nor
+  deserializing accepts 0. `next()` is `None` past `u64::MAX`.
 - **`JobState`** — the nine states of `DESIGN.md`'s diagram, `snake_case` in JSON;
   `is_final()` and `holds_reservation()`.
 - **`Target`** — `Job(JobId)`, `SweepJob(SweepJob)` or `Sweep(SweepName)`, written
@@ -19,8 +20,19 @@ on `serde` and `thiserror`: no tokio, no I/O, no CLI crates. `#![forbid(unsafe_c
 - **`Handshake`**, **`PROTOCOL_VERSION`** — `check(client_version)` compares only the
   protocol, never the releases; `VersionMismatch` says to run `vai daemon restart`.
 - **`Request`** — internally tagged on `"type"`: `Submit`, `Status`, `Wait`,
-  `Cancel`, each a struct with private fields, a constructor, `with_*` builders and
+  `Cancel`, `Resubmit`, `Show`, `Logs` (`LogStream`, `LogRange::Tail|Offset`) and
+  `Shutdown`, each a struct with private fields, a constructor, `with_*` builders and
   accessors. `Wait`'s timeout travels as `timeout_ms`.
+- **`Response`** — internally tagged on `"type"`, struct variants. `Error` carries a
+  `RequestError` (`#[non_exhaustive]`, tagged on `"kind"`), whose messages the CLI
+  prints as they are.
+- **`JobRecord`** — the `meta.json` schema and what `show`, `ps` and `wait` return:
+  one type on disk and on the wire. Times are Unix milliseconds. Its state moves only
+  through transition methods (`mark_running`, `record_spawn`, `end`, …), and one read
+  from disk or the socket is refused when its fields contradict its state. `Process`
+  holds a pid that names one group (1 to `i32::MAX`, checked when read) and an opaque,
+  optional start time; `Exit` is
+  `{"code": N}` or `{"signal": N}`. It never holds the environment.
 - **`ParseError`** — every `FromStr` and `Argv` error.
 
 ## Conventions

@@ -10,6 +10,7 @@ use crate::{Argv, Target, Threads};
 /// What a client asks the daemon, one per line on the socket.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum Request {
     /// Queue a job.
     Submit(Submit),
@@ -19,6 +20,14 @@ pub enum Request {
     Wait(Wait),
     /// Cancel jobs.
     Cancel(Cancel),
+    /// Queue stale jobs again.
+    Resubmit(Resubmit),
+    /// Show one job's record.
+    Show(Show),
+    /// Read a job's output.
+    Logs(Logs),
+    /// Stop the daemon.
+    Shutdown(Shutdown),
 }
 
 /// A job to queue, with what the client captured when it was submitted.
@@ -157,7 +166,8 @@ impl Status {
     }
 }
 
-/// Jobs to wait for.
+/// Jobs to wait for. A wait ends when every job is final or stale, since a
+/// stale job only changes when it is resubmitted.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Wait {
     targets: Vec<Target>,
@@ -165,7 +175,7 @@ pub struct Wait {
 }
 
 impl Wait {
-    /// Waits, without a time limit, until every job of `targets` is final.
+    /// Waits, without a time limit, until every job of `targets` is final or stale.
     pub fn new(targets: Vec<Target>) -> Self {
         Self {
             targets,
@@ -207,5 +217,161 @@ impl Cancel {
     /// The jobs and sweeps to cancel.
     pub fn targets(&self) -> &[Target] {
         &self.targets
+    }
+}
+
+/// Stale jobs to queue again, with the environment captured anew by the
+/// client.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct Resubmit {
+    targets: Vec<Target>,
+    all_stale: bool,
+    env: BTreeMap<String, String>,
+}
+
+impl Resubmit {
+    /// Queues the stale jobs of `targets` again with `env`.
+    pub fn new(targets: Vec<Target>, env: BTreeMap<String, String>) -> Self {
+        Self {
+            targets,
+            all_stale: false,
+            env,
+        }
+    }
+
+    /// Queues every stale job again with `env`.
+    pub fn all_stale(env: BTreeMap<String, String>) -> Self {
+        Self {
+            targets: Vec::new(),
+            all_stale: true,
+            env,
+        }
+    }
+
+    /// The jobs and sweeps named.
+    pub fn targets(&self) -> &[Target] {
+        &self.targets
+    }
+
+    /// Whether every stale job is meant, rather than [`Resubmit::targets`].
+    pub fn is_all_stale(&self) -> bool {
+        self.all_stale
+    }
+
+    /// The environment the jobs run with.
+    pub fn env(&self) -> &BTreeMap<String, String> {
+        &self.env
+    }
+}
+
+/// The job whose record to show.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct Show {
+    target: Target,
+}
+
+impl Show {
+    /// Shows `target`, which names one job.
+    pub fn new(target: Target) -> Self {
+        Self { target }
+    }
+
+    /// The job.
+    pub fn target(&self) -> &Target {
+        &self.target
+    }
+}
+
+/// One of a job's two output streams.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LogStream {
+    /// Standard output.
+    #[default]
+    Stdout,
+    /// Standard error.
+    Stderr,
+}
+
+/// Which part of a log to read.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LogRange {
+    /// The last lines.
+    Tail(u64),
+    /// Everything from this byte on.
+    Offset(u64),
+}
+
+/// Part of a job's output to read.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct Logs {
+    target: Target,
+    stream: LogStream,
+    range: LogRange,
+}
+
+impl Logs {
+    /// The whole standard output of `target`, which names one job.
+    pub fn new(target: Target) -> Self {
+        Self {
+            target,
+            stream: LogStream::Stdout,
+            range: LogRange::Offset(0),
+        }
+    }
+
+    /// Reads `stream` instead.
+    #[must_use]
+    pub fn with_stream(mut self, stream: LogStream) -> Self {
+        self.stream = stream;
+        self
+    }
+
+    /// Reads only `range`.
+    #[must_use]
+    pub fn with_range(mut self, range: LogRange) -> Self {
+        self.range = range;
+        self
+    }
+
+    /// The job.
+    pub fn target(&self) -> &Target {
+        &self.target
+    }
+
+    /// The stream.
+    pub fn stream(&self) -> LogStream {
+        self.stream
+    }
+
+    /// The part to read.
+    pub fn range(&self) -> LogRange {
+        self.range
+    }
+}
+
+/// Stop the daemon.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub struct Shutdown {
+    force: bool,
+}
+
+impl Shutdown {
+    /// Stops the daemon, unless jobs hold CPUs.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Cancels the jobs that hold CPUs first, and waits for them to end.
+    #[must_use]
+    pub fn forced(mut self) -> Self {
+        self.force = true;
+        self
+    }
+
+    /// Whether running jobs are cancelled.
+    pub fn is_forced(&self) -> bool {
+        self.force
     }
 }

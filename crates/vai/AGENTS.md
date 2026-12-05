@@ -1,17 +1,29 @@
 # vai (binary)
 
-The CLI around `vai-exec`: it reads the command list, runs it, and shows what
-happens. All modules are private.
+The CLI around `vai-exec` (`vai run`) and the daemon's client (every other
+subcommand), and the `vai daemon` process itself through `vai_daemon::serve`. All
+modules are private.
 
 ## Modules
 
 - **`cli`** — clap. `Cli` holds a `Command` subcommand. `RunArgs::input` resolves the
   positional (`None` or `-` is `Input::Stdin`), and `RunArgs::mode` resolves the flags
   into `Run` (private fields), which builds `vai_exec::Options`. It does not walk
-  paths. `cli::planned` holds the daemon subcommands' arguments, parsed with
+  paths. `cli::jobs` holds the daemon subcommands' arguments, parsed with
   `vai-proto`'s `FromStr` types (`Target`, `SweepName`, `Threads`) and the private
-  `duration` parser; it carries `#![allow(dead_code)]` until the daemon reads them (not `expect`: whether
-  the lint fires depends on the toolchain).
+  `duration` parser. `daemon --cpus` reads `VAI_CPUS`; the hidden `--detach` is
+  what a client passes when it starts the daemon.
+- **`client`** — `Client`: a blocking `UnixStream`, one JSON line per request and per
+  answer. `connect` returns `None` when nothing listens, or when the daemon closes
+  the connection before its handshake (it is stopping); it checks the handshake's
+  protocol. `connect_or_start` spawns `vai daemon --detach` (stderr appended to
+  `daemon.log`) and retries with backoff for 5 s. `request` turns
+  `Response::Error` into `Error::Refused`, and a closed connection into
+  `Error::DaemonGone`.
+- **`commands`** — one function per daemon subcommand. `submit` and `resubmit`
+  capture the UTF-8 environment and the current directory. `wait` reconnects and
+  resends with the remaining timeout on `DaemonGone`; `logs --follow` asks the
+  daemon for the job's state and reads the log file itself every 200 ms.
 - **`input`** — `parse`: JSON Lines → `Vec<Command>`. Every line is parsed before any
   command is returned. Each line that is not blank (only ASCII whitespace) must be a
   JSON array of strings with at least one element; each argument is also checked with
@@ -25,25 +37,28 @@ happens. All modules are private.
   `report_failures`/`tail`.
 - **`style`** — colors of messages on stderr and of `--help`. Every style goes through
   `console` with `for_stderr`, so `NO_COLOR` and non-terminals get plain text.
-- **`error`** — the CLI `Error`: `ReadStdin`, `ReadFile`, `Input`, `Exec`,
-  `NotImplemented`.
+- **`error`** — the CLI `Error`: input and run errors, `NotImplemented`, and the
+  client's errors (`Connect`, `StartDaemon`, `DaemonGone`, `Version`, `Refused`, …).
 - **`main`** — dispatch on the subcommand. For `run`: read the whole input once,
-  parse once, then run. Every other subcommand is `Error::NotImplemented` (exit 1).
-  It contains no parsing rules.
+  parse once, then run. `Exit::Code` carries a daemon subcommand's own exit code
+  (`wait` with a job that did not succeed, `daemon status` when none runs). It
+  contains no parsing rules.
 
 ## CLI surface
 
 ```text
 vai run [INPUT] [-j N] [--keep-going] [--progress] [--log-dir DIR]
-vai submit | resubmit | ps | show | logs | wait | cancel | daemon   # not implemented yet
+vai submit | resubmit | ps | show | logs | wait | cancel | daemon   # see README.md
 ```
 
-A bare `vai` prints the subcommands and exits 2. `run` is the only working mode. `-j`
+A bare `vai` prints the subcommands and exits 2. `submit --sweep` (and with it
+`--max-running`) is `Error::NotImplemented`. `-j`
 defaults to 1 (sequential, in input order). Every `run` flag combination is valid;
 `--log-dir` and `VAI_LOG_DIR` (both clap) are the only way to get a log directory,
 and there is no default one. `run` has no template, no printing mode and no
-`--`-delimited trailing argv. The planned subcommands follow `DESIGN.md`'s CLI
-section; their argument errors are usage errors (exit 2).
+`--`-delimited trailing argv. The daemon subcommands follow `DESIGN.md`'s CLI
+section; their argument errors are usage errors (exit 2), the daemon's refusals
+exit 1.
 
 ## Behavior
 
@@ -74,3 +89,9 @@ Lines (built with `serde_json`) on stdin or from a tempfile, covering the input
 contract and its errors, argv boundaries, output grouping, logs, exit statuses,
 signals, and usage errors. `command()` prepends `run`; `bare()` runs `vai` with
 exactly the given arguments, for the subcommand tests.
+
+`tests/daemon.rs` gives each test a `Home`: its own `XDG_STATE_HOME` under `/tmp`
+(short, for the socket path), `VAI_CPUS=4`, and a `Drop` that runs
+`vai daemon stop --force`. The first client starts the daemon. It ends with the M0
+acceptance test from `DESIGN.md`, which kills the daemon with SIGKILL (its pid is
+in `daemon.lock`).

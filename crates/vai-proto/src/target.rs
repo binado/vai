@@ -99,8 +99,11 @@ impl FromStr for Target {
         match text.split_once('.') {
             Some((sweep, index)) => {
                 let sweep = sweep.parse().map_err(|_| invalid())?;
-                let index = index.parse::<JobId>().map_err(|_| invalid())?;
-                let index = usize::try_from(index.get()).map_err(|_| invalid())?;
+                // Digits only: `usize::from_str` accepts a leading `+`.
+                if index.is_empty() || !index.bytes().all(|byte| byte.is_ascii_digit()) {
+                    return Err(invalid());
+                }
+                let index = index.parse::<usize>().map_err(|_| invalid())?;
                 Ok(Self::SweepJob(SweepJob::new(sweep, index)))
             }
             None => text.parse().map(Self::Sweep).map_err(|_| invalid()),

@@ -6,7 +6,7 @@ clients: job ids and states, targets (`12`, `grid.3`, `grid`), thread settings
 socket as JSON Lines.
 
 It does no I/O and has no async runtime, so any client can use it. The daemon itself
-is still being built; see the repository's `DESIGN.md`.
+is still being built.
 
 ## License
 

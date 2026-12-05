@@ -25,6 +25,8 @@ pub enum Exit {
     Failed(ExitStatus),
     /// The run was interrupted by Ctrl-C, SIGTERM or SIGHUP.
     Interrupted,
+    /// A daemon subcommand ended with this exit code.
+    Code(i32),
 }
 
 /// Runs the commands, up to the requested number at once. Without commands

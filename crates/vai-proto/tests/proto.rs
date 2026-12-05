@@ -5,8 +5,9 @@ use std::time::Duration;
 
 use serde_json::json;
 use vai_proto::{
-    Argv, Cancel, Handshake, JobId, JobState, ParseError, Request, Status, Submit, SweepName,
-    Target, Threads, Wait,
+    Argv, Cancel, Exit, Handshake, JobId, JobRecord, JobState, LogRange, LogStream, Logs,
+    ParseError, Process, Request, RequestError, Response, Resubmit, Show, Shutdown, Status, Submit,
+    SweepName, Target, Threads, Wait,
 };
 
 fn argv(words: &[&str]) -> Argv {
@@ -50,7 +51,7 @@ fn job_ids_are_digits_only() {
             "{text:?}"
         );
     }
-    assert_eq!(JobId::new(7).next(), JobId::new(8));
+    assert_eq!(JobId::new(7).next(), Some(JobId::new(8)));
     assert_eq!(json!(JobId::new(7)), json!(7));
 }
 
@@ -228,4 +229,225 @@ fn status_wait_and_cancel_round_trip() {
 
     let value = round_trip(&Request::Cancel(Cancel::new(vec![target])));
     assert_eq!(value["targets"], json!(["grid.2"]));
+}
+
+#[test]
+fn resubmit_show_logs_and_shutdown_round_trip() {
+    let env = BTreeMap::from([("PATH".to_owned(), "/bin".to_owned())]);
+    let target = Target::Job(JobId::new(3));
+
+    let value = round_trip(&Request::Resubmit(Resubmit::new(
+        vec![target.clone()],
+        env.clone(),
+    )));
+    assert_eq!(value["type"], "resubmit");
+    assert_eq!(value["targets"], json!(["3"]));
+    assert_eq!(value["all_stale"], false);
+
+    let all = Resubmit::all_stale(env);
+    assert!(all.is_all_stale() && all.targets().is_empty());
+    round_trip(&Request::Resubmit(all));
+
+    let value = round_trip(&Request::Show(Show::new(target.clone())));
+    assert_eq!(value, json!({"type": "show", "target": "3"}));
+
+    let logs = Logs::new(target.clone());
+    assert_eq!(
+        (logs.stream(), logs.range()),
+        (LogStream::Stdout, LogRange::Offset(0))
+    );
+    let value = round_trip(&Request::Logs(
+        logs.with_stream(LogStream::Stderr)
+            .with_range(LogRange::Tail(10)),
+    ));
+    assert_eq!(value["stream"], "stderr");
+    assert_eq!(value["range"], json!({"tail": 10}));
+
+    let value = round_trip(&Request::Shutdown(Shutdown::new().forced()));
+    assert_eq!(value, json!({"type": "shutdown", "force": true}));
+    assert!(!Shutdown::new().is_forced());
+}
+
+// Records and responses
+
+fn record() -> JobRecord {
+    let submit = Submit::new(argv(&["sleep", "1"]), PathBuf::from("/work"))
+        .with_cpus(NonZeroU32::new(4).unwrap())
+        .with_label("big")
+        .with_session("s1");
+    JobRecord::queued(JobId::new(5), &submit, 1_000)
+}
+
+#[test]
+fn a_record_starts_queued_with_what_was_submitted() {
+    let record = record();
+    assert_eq!(record.state(), JobState::Queued);
+    assert_eq!(record.cpus().get(), 4);
+    assert_eq!(record.label(), Some("big"));
+    assert_eq!(record.session(), Some("s1"));
+    assert_eq!(record.started_ms(), None);
+    assert_eq!(
+        serde_json::to_value(&record).unwrap(),
+        json!({
+            "id": 5,
+            "argv": ["sleep", "1"],
+            "cwd": "/work",
+            "cpus": 4,
+            "threads": "auto",
+            "label": "big",
+            "session": "s1",
+            "state": "queued",
+            "submitted_ms": 1000,
+        })
+    );
+}
+
+#[test]
+fn a_finished_record_keeps_its_process_and_exit() {
+    let mut record = record();
+    record.mark_running().unwrap();
+    record
+        .record_spawn(2_000, Process::new(123, Some(99)).unwrap())
+        .unwrap();
+    record
+        .end(JobState::Failed, 3_000, Some(Exit::Signal(15)))
+        .unwrap();
+
+    let value = serde_json::to_value(&record).unwrap();
+    assert_eq!(value["process"], json!({"pid": 123, "start_time": 99}));
+    assert_eq!(value["exit"], json!({"signal": 15}));
+    assert_eq!(value["state"], "failed");
+    let back: JobRecord = serde_json::from_value(value).unwrap();
+    assert_eq!(back, record);
+    assert_eq!(back.process().unwrap().pid(), 123);
+}
+
+fn response_round_trip(response: &Response) -> serde_json::Value {
+    let text = serde_json::to_string(response).unwrap();
+    assert!(!text.contains('\n'), "one response per line: {text}");
+    let back: Response = serde_json::from_str(&text).unwrap();
+    assert_eq!(&back, response);
+    serde_json::from_str(&text).unwrap()
+}
+
+#[test]
+fn responses_round_trip() {
+    let id = JobId::new(5);
+    let value = response_round_trip(&Response::Submitted { id });
+    assert_eq!(value, json!({"type": "submitted", "id": 5}));
+
+    response_round_trip(&Response::Jobs {
+        jobs: vec![record()],
+    });
+    response_round_trip(&Response::Job { job: record() });
+    let value = response_round_trip(&Response::Logs {
+        text: "a\n".to_owned(),
+        next_offset: 2,
+    });
+    assert_eq!(value["next_offset"], 2);
+    let value = response_round_trip(&Response::Waited {
+        jobs: vec![record()],
+        timed_out: true,
+    });
+    assert_eq!(value["timed_out"], true);
+    response_round_trip(&Response::Cancelled { ids: vec![id] });
+    response_round_trip(&Response::Resubmitted { ids: vec![id] });
+    response_round_trip(&Response::ShuttingDown);
+}
+
+#[test]
+fn errors_travel_with_their_kind_and_say_what_is_wrong() {
+    let error = RequestError::NotStale {
+        id: JobId::new(2),
+        state: JobState::Running,
+    };
+    assert_eq!(error.to_string(), "job 2 is running, not stale");
+    let value = response_round_trip(&error.clone().into());
+    assert_eq!(value["type"], "error");
+    assert_eq!(value["error"]["kind"], "not_stale");
+
+    let running = RequestError::StillRunning {
+        ids: vec![JobId::new(1), JobId::new(4)],
+    };
+    assert_eq!(
+        running.to_string(),
+        "jobs 1, 4 are still running: cancel them or use --force"
+    );
+    let unknown = RequestError::UnknownTarget {
+        target: "grid".parse().unwrap(),
+    };
+    assert_eq!(unknown.to_string(), "there is no job or sweep `grid`");
+    response_round_trip(&unknown.into());
+}
+
+#[test]
+fn job_ids_start_at_one_and_never_overflow() {
+    assert!("0".parse::<JobId>().is_err());
+    assert!(serde_json::from_str::<JobId>("0").is_err());
+    assert_eq!(serde_json::from_str::<JobId>("7").unwrap(), JobId::new(7));
+    assert_eq!(JobId::new(u64::MAX).next(), None);
+}
+
+#[test]
+fn a_process_needs_a_pid_that_names_one_group() {
+    for pid in [0, u32::try_from(i32::MAX).unwrap() + 1, u32::MAX] {
+        assert_eq!(Process::new(pid, None), Err(ParseError::Process(pid)));
+        let text = format!(r#"{{"pid": {pid}}}"#);
+        assert!(serde_json::from_str::<Process>(&text).is_err(), "{text}");
+    }
+    let process: Process = serde_json::from_str(r#"{"pid": 5}"#).unwrap();
+    assert_eq!((process.pid(), process.start_time()), (5, None));
+    assert_eq!(serde_json::to_value(process).unwrap(), json!({"pid": 5}));
+}
+
+#[test]
+fn a_record_whose_fields_contradict_its_state_is_refused() {
+    let contradictions = [
+        json!({"state": "queued", "ended_ms": 2_000}),
+        json!({"state": "stale", "process": {"pid": 5}, "started_ms": 1_500}),
+        json!({"state": "running", "started_ms": 1_500}),
+        json!({"state": "succeeded"}),
+        json!({"state": "succeeded", "ended_ms": 2_000, "exit": {"signal": 9}}),
+        json!({"state": "lost", "ended_ms": 2_000, "exit": {"code": 1}}),
+    ];
+    for changes in contradictions {
+        let mut value = serde_json::to_value(record()).unwrap();
+        value
+            .as_object_mut()
+            .unwrap()
+            .extend(changes.as_object().unwrap().clone());
+        assert!(
+            serde_json::from_value::<JobRecord>(value).is_err(),
+            "{changes}"
+        );
+    }
+}
+
+#[test]
+fn a_record_moves_only_along_legal_transitions() {
+    let mut queued = record();
+    assert!(
+        queued
+            .end(JobState::Succeeded, 1, Some(Exit::Code(0)))
+            .is_err()
+    );
+    assert!(
+        queued
+            .record_spawn(1, Process::new(5, None).unwrap())
+            .is_err()
+    );
+    assert!(queued.requeue().is_err());
+    assert_eq!(queued, record(), "a refused transition changes nothing");
+
+    queued.mark_running().unwrap();
+    assert!(
+        queued
+            .end(JobState::Succeeded, 2, Some(Exit::Signal(9)))
+            .is_err(),
+        "a succeeded job exited with status 0"
+    );
+    assert!(queued.end(JobState::Lost, 2, Some(Exit::Code(0))).is_err());
+    assert!(queued.end(JobState::Running, 2, None).is_err());
+    queued.end(JobState::Cancelled, 2, None).unwrap();
+    assert!(queued.mark_running().is_err(), "a final job stays final");
 }

@@ -302,28 +302,15 @@ fn bare_vai_is_a_usage_error_and_lists_the_subcommands() {
 }
 
 #[test]
-fn daemon_subcommands_are_not_implemented_yet() {
-    for arguments in [
-        &["submit", "--", "echo", "hi"][..],
-        &["submit", "--cpus", "4", "--threads", "off", "--", "true"],
-        &["submit", "--sweep", "grid", "--max-running", "2"],
-        &["resubmit", "--stale"],
-        &["resubmit", "3", "grid.1", "grid"],
-        &["ps", "--all", "--json"],
-        &["show", "3"],
-        &["logs", "grid.0", "--tail", "5", "--stderr"],
-        &["wait", "1", "2", "--timeout", "10m", "--json"],
-        &["cancel", "grid"],
-        &["daemon"],
-        &["daemon", "stop", "--force"],
-    ] {
-        let name = arguments[0];
-        assert_failure(
-            output(bare(arguments), ""),
-            1,
-            &format!("`vai {name}` is not implemented yet"),
-        );
-    }
+fn sweeps_are_not_implemented_yet() {
+    assert_failure(
+        output(
+            bare(&["submit", "--sweep", "grid", "--max-running", "2"]),
+            "",
+        ),
+        1,
+        "`vai submit --sweep` is not implemented yet",
+    );
 }
 
 #[test]
@@ -346,6 +333,7 @@ fn daemon_subcommand_arguments_are_checked() {
         &["wait", "1", "--timeout", "m"],
         &["cancel"],
         &["daemon", "launch"],
+        &["daemon", "--cpus", "0"],
     ] {
         assert_eq!(
             output(bare(arguments), "").status.code(),

@@ -13,20 +13,22 @@ Four crates under `crates/`, each with its own `AGENTS.md`:
 ```text
 vai (bin) ──▶ vai-exec    Vec<Command> + Options + Observer ─▶ Report   (`vai run`)
     │
-    └──────▶ vai-proto   ids, states, targets, threads, handshake, requests (serde)
-                ▲
-vai-daemon ─────┘         State + schedule() + Paths; not yet used by the binary
+    ├──────▶ vai-daemon  State + schedule() + Store + serve() over a Unix socket (tokio)
+    │            │
+    └──────▶ vai-proto ◀─┘ ids, states, targets, records, handshake, requests, responses (serde)
 ```
 
-`DESIGN.md` describes where this is going: a per-user daemon that runs jobs under
-a shared CPU budget. Today only `vai run` works; the other subcommands parse their
-arguments and exit 1 with "not implemented yet".
+`DESIGN.md` (local, not tracked) describes the per-user daemon that runs jobs
+under a shared CPU budget. Milestone M0 is built: `vai run`, and `submit`, `ps`,
+`show`, `logs`, `wait`, `cancel`, `resubmit` and `daemon`, with crash recovery.
+Sweeps, thread variables, provenance, GPUs, pause/resume and `vai mcp` are not.
+The binary, through `vai-daemon`, is Unix only.
 
 The binary parses the input into `Vec<Command>` and presents the run. `vai-exec` is
 free of the input format, clap, indicatif and console. `vai-proto` is free of tokio,
 I/O and the CLI crates, so every client can use it. Check with
 `cargo tree -p vai-exec` and `cargo tree -p vai-proto`. All share `version.workspace`
-and release together; `vai-daemon` is `publish = false` until the binary uses it.
+and release together.
 
 ## Conventions
 
@@ -54,6 +56,8 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test -p vai --test cli reads_commands_from_standard_input
 cargo test -p vai-exec --test run
 cargo test -p vai-daemon --test schedule
+cargo test -p vai-daemon --test server
+cargo test -p vai --test daemon   # includes the M0 acceptance test
 
 # run the CLI without installing
 printf '%s\n' '["echo","a"]' '["echo","b"]' | cargo run -p vai -- run -j2

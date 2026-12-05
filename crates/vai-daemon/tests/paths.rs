@@ -46,7 +46,20 @@ fn files_live_under_the_root() {
     assert_eq!(paths.lock(), Path::new("/s/daemon.lock"));
     assert_eq!(paths.log(), Path::new("/s/daemon.log"));
     assert_eq!(paths.next_id(), Path::new("/s/next_id"));
+    assert_eq!(paths.jobs(), Path::new("/s/jobs"));
     assert_eq!(paths.job(JobId::new(42)), Path::new("/s/jobs/42"));
+    assert_eq!(
+        paths.meta(JobId::new(42)),
+        Path::new("/s/jobs/42/meta.json")
+    );
+    assert_eq!(
+        paths.stdout(JobId::new(42)),
+        Path::new("/s/jobs/42/stdout.log")
+    );
+    assert_eq!(
+        paths.stderr(JobId::new(42)),
+        Path::new("/s/jobs/42/stderr.log")
+    );
     assert_eq!(
         paths.sweep(&"grid".parse().unwrap()),
         Path::new("/s/sweeps/grid.json")

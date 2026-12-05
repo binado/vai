@@ -1,0 +1,233 @@
+use std::fs::{self, DirBuilder, File, OpenOptions};
+use std::io::{self, Write};
+use std::os::unix::fs::DirBuilderExt;
+use std::path::{Path, PathBuf};
+
+use thiserror::Error;
+use vai_proto::{JobId, JobRecord};
+
+use crate::Paths;
+
+/// The job records and logs under the state directory. Files on disk are the
+/// source of truth: each record is replaced atomically, so a crash leaves
+/// either the old record or the new one.
+#[derive(Clone, Debug)]
+pub struct Store {
+    paths: Paths,
+}
+
+/// A file of the state directory could not be read or written.
+#[derive(Debug, Error)]
+#[non_exhaustive]
+pub enum StoreError {
+    /// Reading or writing failed.
+    #[error("`{}`: {source}", path.display())]
+    Io {
+        /// The file or directory.
+        path: PathBuf,
+        /// Why.
+        #[source]
+        source: io::Error,
+    },
+
+    /// The file does not hold what it should.
+    #[error("`{}` is corrupt: {message}", path.display())]
+    Corrupt {
+        /// The file.
+        path: PathBuf,
+        /// What is wrong with it.
+        message: String,
+    },
+}
+
+/// The records read back from disk.
+#[derive(Debug, Default)]
+pub struct Scan {
+    records: Vec<JobRecord>,
+    skipped: Vec<StoreError>,
+}
+
+impl Scan {
+    /// The records that could be read, by id.
+    pub fn records(&self) -> &[JobRecord] {
+        &self.records
+    }
+
+    /// Takes the records out.
+    pub fn into_records(self) -> Vec<JobRecord> {
+        self.records
+    }
+
+    /// The job directories whose record could not be read.
+    pub fn skipped(&self) -> &[StoreError] {
+        &self.skipped
+    }
+}
+
+fn io_error(path: &Path) -> impl FnOnce(io::Error) -> StoreError + '_ {
+    move |source| StoreError::Io {
+        path: path.to_owned(),
+        source,
+    }
+}
+
+impl Store {
+    /// The store under `paths`, creating its directories, private to the
+    /// user, if they are missing.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Io`] when a directory cannot be created.
+    pub fn open(paths: Paths) -> Result<Self, StoreError> {
+        let jobs = paths.jobs();
+        DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&jobs)
+            .map_err(io_error(&jobs))?;
+        Ok(Self { paths })
+    }
+
+    /// Where its files are.
+    pub fn paths(&self) -> &Paths {
+        &self.paths
+    }
+
+    /// Writes `record` as its job's `meta.json`, replacing the old one
+    /// atomically.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Io`].
+    pub fn write(&self, record: &JobRecord) -> Result<(), StoreError> {
+        let dir = self.paths.job(record.id());
+        fs::create_dir_all(&dir).map_err(io_error(&dir))?;
+        let mut bytes = serde_json::to_vec_pretty(record).expect("records serialize");
+        bytes.push(b'\n');
+        replace(&self.paths.meta(record.id()), &bytes)
+    }
+
+    /// The id the next job gets: 1 when none was stored.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Io`], or [`StoreError::Corrupt`] when the file is not
+    /// an id.
+    pub fn next_id(&self) -> Result<JobId, StoreError> {
+        let path = self.paths.next_id();
+        match fs::read_to_string(&path) {
+            Ok(text) => text.trim().parse().map_err(|_| StoreError::Corrupt {
+                path,
+                message: format!("`{}` is not a job id", text.trim()),
+            }),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(JobId::new(1)),
+            Err(source) => Err(StoreError::Io { path, source }),
+        }
+    }
+
+    /// Stores `id` as the id the next job gets.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Io`].
+    pub fn set_next_id(&self, id: JobId) -> Result<(), StoreError> {
+        replace(&self.paths.next_id(), format!("{id}\n").as_bytes())
+    }
+
+    /// Reads every job's record. A job directory whose record is missing or
+    /// unreadable is skipped and reported, so one bad file never stops the
+    /// daemon.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Io`] when the jobs directory itself cannot be read.
+    pub fn scan(&self) -> Result<Scan, StoreError> {
+        let jobs = self.paths.jobs();
+        let mut scan = Scan::default();
+        for entry in fs::read_dir(&jobs).map_err(io_error(&jobs))? {
+            let entry = entry.map_err(io_error(&jobs))?;
+            let Some(id) = entry
+                .file_name()
+                .to_str()
+                .and_then(|name| name.parse::<JobId>().ok())
+            else {
+                continue;
+            };
+            match self.read(id) {
+                Ok(record) => scan.records.push(record),
+                Err(error) => scan.skipped.push(error),
+            }
+        }
+        scan.records.sort_by_key(JobRecord::id);
+        Ok(scan)
+    }
+
+    /// Reads job `id`'s record.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Io`], or [`StoreError::Corrupt`] when it is not a record
+    /// of that job.
+    pub fn read(&self, id: JobId) -> Result<JobRecord, StoreError> {
+        let path = self.paths.meta(id);
+        let bytes = fs::read(&path).map_err(io_error(&path))?;
+        let record: JobRecord =
+            serde_json::from_slice(&bytes).map_err(|error| StoreError::Corrupt {
+                path: path.clone(),
+                message: error.to_string(),
+            })?;
+        if record.id() != id {
+            return Err(StoreError::Corrupt {
+                path,
+                message: format!("it records job {}", record.id()),
+            });
+        }
+        Ok(record)
+    }
+
+    /// Opens job `id`'s standard output and standard error for appending,
+    /// creating them.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Io`].
+    pub fn open_logs(&self, id: JobId) -> Result<(File, File), StoreError> {
+        let dir = self.paths.job(id);
+        fs::create_dir_all(&dir).map_err(io_error(&dir))?;
+        let open = |path: PathBuf| {
+            OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&path)
+                .map_err(io_error(&path))
+        };
+        Ok((open(self.paths.stdout(id))?, open(self.paths.stderr(id))?))
+    }
+}
+
+/// Writes `bytes` to `path` through a `.partial` file and a rename, and syncs
+/// the directory so the rename survives a crash. A failed write leaves no
+/// `.partial` behind.
+fn replace(path: &Path, bytes: &[u8]) -> Result<(), StoreError> {
+    let mut partial = path.as_os_str().to_owned();
+    partial.push(".partial");
+    let partial = PathBuf::from(partial);
+    let written = write_partial(&partial, bytes)
+        .and_then(|()| fs::rename(&partial, path).map_err(io_error(path)));
+    if written.is_err() {
+        let _ = fs::remove_file(&partial);
+        return written;
+    }
+    if let Some(parent) = path.parent() {
+        File::open(parent)
+            .and_then(|dir| dir.sync_all())
+            .map_err(io_error(parent))?;
+    }
+    Ok(())
+}
+
+fn write_partial(partial: &Path, bytes: &[u8]) -> Result<(), StoreError> {
+    let mut file = File::create(partial).map_err(io_error(partial))?;
+    file.write_all(bytes).map_err(io_error(partial))?;
+    file.sync_all().map_err(io_error(partial))
+}
