@@ -6,8 +6,8 @@ use std::time::Duration;
 use serde_json::json;
 use vai_proto::{
     Argv, Cancel, Clean, Exit, Handshake, JobId, JobRecord, JobState, LogRange, LogStream, Logs,
-    ParseError, Process, Request, RequestError, Response, Resubmit, Show, Shutdown, Status, Submit,
-    SweepName, Target, Threads, Wait,
+    ParseError, Pause, Process, Request, RequestError, Response, Resubmit, Resume, Rusage, Show,
+    Shutdown, Status, Submit, SweepJob, SweepName, Target, Threads, Wait,
 };
 
 fn argv(words: &[&str]) -> Argv {
@@ -232,6 +232,20 @@ fn status_wait_and_cancel_round_trip() {
 }
 
 #[test]
+fn pause_and_resume_round_trip() {
+    let targets = vec![Target::Job(JobId::new(3)), "grid".parse().unwrap()];
+
+    let value = round_trip(&Request::Pause(Pause::new(targets.clone())));
+    assert_eq!(value["type"], "pause");
+    assert_eq!(value["targets"], json!(["3", "grid"]));
+
+    let value = round_trip(&Request::Resume(Resume::new(targets.clone())));
+    assert_eq!(value["type"], "resume");
+    assert_eq!(Resume::new(targets.clone()).targets(), targets);
+    assert_eq!(Pause::new(targets.clone()).targets(), targets);
+}
+
+#[test]
 fn clean_round_trips_with_its_age_in_milliseconds() {
     let value = round_trip(&Request::Clean(Clean::all()));
     assert_eq!(value["type"], "clean");
@@ -317,11 +331,48 @@ fn a_record_starts_queued_with_what_was_submitted() {
 }
 
 #[test]
+fn a_record_in_a_sweep_round_trips() {
+    let job = SweepJob::new("grid".parse().unwrap(), 3);
+    let record = record().in_sweep(job);
+    assert_eq!(record.sweep().map(SweepName::as_str), Some("grid"));
+    assert_eq!(record.index(), Some(3));
+
+    let value = serde_json::to_value(&record).unwrap();
+    assert_eq!(
+        (&value["sweep"], &value["index"]),
+        (&json!("grid"), &json!(3))
+    );
+    let back: JobRecord = serde_json::from_value(value).unwrap();
+    assert_eq!(back, record);
+}
+
+#[test]
+fn a_record_with_a_sweep_but_no_index_or_the_reverse_is_rejected() {
+    let base = serde_json::to_value(record()).unwrap();
+    for (field, value) in [("sweep", json!("grid")), ("index", json!(0))] {
+        let mut bad = base.clone();
+        bad[field] = value;
+        assert!(serde_json::from_value::<JobRecord>(bad).is_err(), "{field}");
+    }
+    let mut bad = base;
+    bad["sweep"] = json!("12");
+    bad["index"] = json!(0);
+    assert!(
+        serde_json::from_value::<JobRecord>(bad).is_err(),
+        "bad name"
+    );
+}
+
+#[test]
 fn a_finished_record_keeps_its_process_and_exit() {
     let mut record = record();
     record.mark_running().unwrap();
     record
-        .record_spawn(2_000, Process::new(123, Some(99)).unwrap())
+        .record_spawn(
+            2_000,
+            Process::new(123, Some(99)).unwrap(),
+            BTreeMap::from([("OMP_NUM_THREADS".to_owned(), "2".to_owned())]),
+        )
         .unwrap();
     record
         .end(JobState::Failed, 3_000, Some(Exit::Signal(15)))
@@ -331,6 +382,7 @@ fn a_finished_record_keeps_its_process_and_exit() {
     assert_eq!(value["process"], json!({"pid": 123, "start_time": 99}));
     assert_eq!(value["exit"], json!({"signal": 15}));
     assert_eq!(value["state"], "failed");
+    assert_eq!(value["env_set"], json!({"OMP_NUM_THREADS": "2"}));
     let back: JobRecord = serde_json::from_value(value).unwrap();
     assert_eq!(back, record);
     assert_eq!(back.process().unwrap().pid(), 123);
@@ -353,7 +405,9 @@ fn responses_round_trip() {
     response_round_trip(&Response::Jobs {
         jobs: vec![record()],
     });
-    response_round_trip(&Response::Job { job: record() });
+    response_round_trip(&Response::Job {
+        job: Box::new(record()),
+    });
     let value = response_round_trip(&Response::Logs {
         text: "a\n".to_owned(),
         next_offset: 2,
@@ -365,6 +419,8 @@ fn responses_round_trip() {
     });
     assert_eq!(value["timed_out"], true);
     response_round_trip(&Response::Cancelled { ids: vec![id] });
+    response_round_trip(&Response::Paused { ids: vec![id] });
+    response_round_trip(&Response::Resumed { ids: vec![id] });
     response_round_trip(&Response::Resubmitted { ids: vec![id] });
     let value = response_round_trip(&Response::Cleaned { ids: vec![id] });
     assert_eq!(value["type"], "cleaned");
@@ -431,6 +487,9 @@ fn a_record_whose_fields_contradict_its_state_is_refused() {
     let contradictions = [
         json!({"state": "queued", "ended_ms": 2_000}),
         json!({"state": "stale", "process": {"pid": 5}, "started_ms": 1_500}),
+        json!({"state": "queued", "env_set": {"VAI_JOB_ID": "5"}}),
+        json!({"state": "running", "env_set": {"VAI_JOB_ID": "5"}}),
+        json!({"state": "cancelled", "ended_ms": 2_000, "env_set": {"VAI_JOB_ID": "5"}}),
         json!({"state": "running", "started_ms": 1_500}),
         json!({"state": "succeeded"}),
         json!({"state": "succeeded", "ended_ms": 2_000, "exit": {"signal": 9}}),
@@ -459,7 +518,7 @@ fn a_record_moves_only_along_legal_transitions() {
     );
     assert!(
         queued
-            .record_spawn(1, Process::new(5, None).unwrap())
+            .record_spawn(1, Process::new(5, None).unwrap(), BTreeMap::new())
             .is_err()
     );
     assert!(queued.requeue().is_err());
@@ -476,4 +535,60 @@ fn a_record_moves_only_along_legal_transitions() {
     assert!(queued.end(JobState::Running, 2, None).is_err());
     queued.end(JobState::Cancelled, 2, None).unwrap();
     assert!(queued.mark_running().is_err(), "a final job stays final");
+}
+
+#[test]
+fn a_reaped_record_round_trips_its_rusage() {
+    let mut record = record();
+    record.mark_running().unwrap();
+    record
+        .record_spawn(2_000, Process::new(123, None).unwrap(), BTreeMap::new())
+        .unwrap();
+    let usage = Rusage::new(4096, 1_500, 250);
+    record
+        .end_with_usage(JobState::Succeeded, 3_000, Some(Exit::Code(0)), Some(usage))
+        .unwrap();
+
+    let value = serde_json::to_value(&record).unwrap();
+    assert_eq!(
+        value["rusage"],
+        json!({"max_rss_bytes": 4096, "user_us": 1500, "system_us": 250})
+    );
+    let back: JobRecord = serde_json::from_value(value).unwrap();
+    assert_eq!(back, record);
+    assert_eq!(back.rusage(), Some(usage));
+}
+
+#[test]
+fn a_record_refuses_a_rusage_its_state_cannot_have() {
+    let usage = Rusage::new(1, 2, 3);
+    let mut queued = record();
+    assert!(
+        queued
+            .end_with_usage(JobState::Cancelled, 1, None, Some(usage))
+            .is_err(),
+        "a job that never spawned has no usage"
+    );
+    queued.mark_running().unwrap();
+    assert!(
+        queued
+            .end_with_usage(JobState::Failed, 2, None, Some(usage))
+            .is_err(),
+        "nor one that was running but not spawned"
+    );
+    queued
+        .record_spawn(1, Process::new(5, None).unwrap(), BTreeMap::new())
+        .unwrap();
+    assert!(
+        queued
+            .end_with_usage(JobState::Lost, 2, None, Some(usage))
+            .is_err()
+    );
+
+    let mut value = serde_json::to_value(record()).unwrap();
+    value["rusage"] = json!({"max_rss_bytes": 1, "user_us": 2, "system_us": 3});
+    assert!(
+        serde_json::from_value::<JobRecord>(value).is_err(),
+        "a queued record carries no rusage"
+    );
 }

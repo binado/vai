@@ -296,7 +296,9 @@ fn bare_vai_is_a_usage_error_and_lists_the_subcommands() {
     let output = output(bare(&[]), "");
     assert_eq!(output.status.code(), Some(2));
     let stderr = String::from_utf8_lossy(&output.stderr);
-    for name in ["run", "submit", "ps", "wait", "cancel", "daemon"] {
+    for name in [
+        "run", "submit", "ps", "wait", "cancel", "pause", "resume", "daemon",
+    ] {
         assert!(stderr.contains(name), "{name}: {stderr}");
     }
 }
@@ -334,6 +336,9 @@ fn daemon_subcommand_arguments_are_checked() {
         &["clean", "--older-than", "d"],
         &["clean", "grid.x"],
         &["cancel"],
+        &["pause"],
+        &["resume"],
+        &["pause", "grid.x"],
         &["daemon", "launch"],
         &["daemon", "--cpus", "0"],
     ] {
