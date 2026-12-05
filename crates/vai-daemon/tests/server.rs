@@ -9,9 +9,9 @@ use tokio::net::UnixStream;
 use tokio::task::JoinHandle;
 use vai_daemon::{Config, DaemonError, Paths, Store, run};
 use vai_proto::{
-    Argv, Cancel, Exit, Handshake, JobId, JobRecord, JobState, LogRange, LogStream, Logs, Process,
-    Request, RequestError, Response, Resubmit, Show, Shutdown, Status, Submit, Target, Threads,
-    Wait,
+    Argv, Cancel, Exit, Handshake, JobId, JobRecord, JobState, LogRange, LogStream, Logs, Pause,
+    Process, Request, RequestError, Response, Resubmit, Resume, Show, Shutdown, Status, Submit,
+    Target, Threads, Wait,
 };
 
 struct Daemon {
@@ -248,6 +248,82 @@ async fn jobs_share_the_cpu_budget() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_paused_job_waits_until_it_is_resumed() {
+    let daemon = start(1).await;
+    let blocker = daemon.submit(1, &["sleep", "0.3"]).await;
+    let held = daemon.submit(1, &["true"]).await;
+    daemon.until_state(blocker, JobState::Running).await;
+    let target = vec![Target::Job(held)];
+
+    let response = daemon
+        .request(Request::Pause(Pause::new(target.clone())))
+        .await;
+    assert_eq!(response, Response::Paused { ids: vec![held] });
+
+    daemon.wait(&[blocker], None).await;
+    let (jobs, timed_out) = daemon.wait(&[held], Some(Duration::from_millis(300))).await;
+    assert!(timed_out, "a wait does not end on a paused job");
+    assert_eq!(jobs[0].state(), JobState::Paused);
+
+    let response = daemon.request(Request::Resume(Resume::new(target))).await;
+    assert_eq!(response, Response::Resumed { ids: vec![held] });
+    let (jobs, timed_out) = daemon.wait(&[held], None).await;
+    assert!(!timed_out);
+    assert_eq!(jobs[0].state(), JobState::Succeeded);
+    daemon.shut_down().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn pause_and_resume_refuse_what_they_cannot_do_and_change_nothing() {
+    let daemon = start(1).await;
+    let running = daemon.submit(1, &["sleep", "5"]).await;
+    let queued = daemon.submit(1, &["true"]).await;
+    daemon.until_state(running, JobState::Running).await;
+    let both = vec![Target::Job(queued), Target::Job(running)];
+
+    let response = daemon
+        .request(Request::Pause(Pause::new(both.clone())))
+        .await;
+    assert_eq!(
+        response,
+        RequestError::NotQueued {
+            id: running,
+            state: JobState::Running
+        }
+        .into()
+    );
+    assert_eq!(daemon.show(queued).await.state(), JobState::Queued);
+
+    let response = daemon.request(Request::Resume(Resume::new(both))).await;
+    assert_eq!(
+        response,
+        RequestError::NotPaused {
+            id: queued,
+            state: JobState::Queued
+        }
+        .into()
+    );
+    let unknown = Target::Job(JobId::new(99));
+    let response = daemon
+        .request(Request::Pause(Pause::new(vec![unknown.clone()])))
+        .await;
+    assert_eq!(
+        response,
+        RequestError::UnknownTarget { target: unknown }.into()
+    );
+
+    daemon
+        .request(Request::Pause(Pause::new(vec![Target::Job(queued)])))
+        .await;
+    let response = daemon
+        .request(Request::Cancel(Cancel::new(vec![Target::Job(queued)])))
+        .await;
+    assert_eq!(response, Response::Cancelled { ids: vec![queued] });
+    assert_eq!(daemon.show(queued).await.state(), JobState::Cancelled);
+    daemon.shut_down().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_job_larger_than_the_budget_or_an_unknown_job_is_refused() {
     let daemon = start(2).await;
     let submit = Submit::new(Argv::new(vec!["true".to_owned()]).unwrap(), "/".into())
@@ -452,13 +528,17 @@ async fn a_restarted_daemon_orphans_live_jobs_and_stales_queued_ones() {
     store
         .write(&JobRecord::queued(JobId::new(2), &submit, 0))
         .unwrap();
-    store.set_next_id(JobId::new(3)).unwrap();
+    let mut paused = JobRecord::queued(JobId::new(3), &submit, 0);
+    paused.pause().unwrap();
+    store.write(&paused).unwrap();
+    store.set_next_id(JobId::new(4)).unwrap();
 
     let daemon = start_in(dir, paths, 2).await;
     assert_eq!(daemon.show(JobId::new(1)).await.state(), JobState::Orphaned);
     assert_eq!(daemon.show(JobId::new(2)).await.state(), JobState::Stale);
+    assert_eq!(daemon.show(JobId::new(3)).await.state(), JobState::Stale);
     let fresh = daemon.submit(1, &["true"]).await;
-    assert_eq!(fresh, JobId::new(3));
+    assert_eq!(fresh, JobId::new(4));
     assert_eq!(daemon.show(fresh).await.state(), JobState::Queued);
 
     let (jobs, _) = daemon.wait(&[JobId::new(1), fresh], None).await;
@@ -472,11 +552,12 @@ async fn a_restarted_daemon_orphans_live_jobs_and_stales_queued_ones() {
     assert_eq!(
         response,
         Response::Resubmitted {
-            ids: vec![JobId::new(2)]
+            ids: vec![JobId::new(2), JobId::new(3)]
         }
     );
-    let (jobs, _) = daemon.wait(&[JobId::new(2)], None).await;
+    let (jobs, _) = daemon.wait(&[JobId::new(2), JobId::new(3)], None).await;
     assert_eq!(jobs[0].state(), JobState::Succeeded);
+    assert_eq!(jobs[1].state(), JobState::Succeeded);
     let response = daemon
         .request(Request::Resubmit(Resubmit::new(
             vec![Target::Job(fresh)],

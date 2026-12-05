@@ -70,6 +70,8 @@ vai show TARGET
 vai logs TARGET [--tail N] [--follow] [--stderr]
 vai wait TARGET… [--timeout DURATION] [--json]
 vai cancel TARGET…
+vai pause TARGET…
+vai resume TARGET…
 vai resubmit TARGET… | --stale
 vai daemon [--cpus N] [start | stop [--force] | restart | status]
 ```
@@ -83,7 +85,7 @@ vai daemon [--cpus N] [start | stop [--force] | restart | status]
 - Any of these subcommands starts the daemon in the background when none is running, with its messages in `daemon.log`. `vai daemon` runs it in the foreground instead; `start`, `stop`, `restart` and `status` control the background one. `stop` is refused while jobs run, unless `--force`, which cancels them first. A daemon of another protocol version is refused with a hint to run `vai daemon restart`, which always stops the daemon with SIGTERM (its jobs keep running and are recovered) and starts a new one.
 - `--session` defaults to `$VAI_SESSION`. Sessions are labels, not access control. `vai ps` lists the caller's session, or every job without a session or with `--all`.
 
-Job states: `queued`, `running`, then `succeeded` (exit 0), `failed` (another exit status, a signal, or the program could not start) or `cancelled`. `vai cancel` cancels a queued job at once; a running job's process group gets SIGTERM, then SIGKILL after 5 seconds, and its CPUs are released once it exits.
+Job states: `queued` (or `paused`), `running`, then `succeeded` (exit 0), `failed` (another exit status, a signal, or the program could not start) or `cancelled`. `vai cancel` cancels a queued job at once; a running job's process group gets SIGTERM, then SIGKILL after 5 seconds, and its CPUs are released once it exits.
 
 If the daemon dies (or the machine reboots) and starts again:
 
@@ -96,12 +98,13 @@ Output:
 - `vai ps` prints a table of id, state, CPUs, label and the command as shell syntax; `--json` prints a JSON array of records.
 - `vai logs` prints the job's standard output (`--stderr`: its standard error), or only its last `N` lines. `--follow` keeps printing what is written until the job ends.
 - `vai wait` returns when every job is final or stale, or when `--timeout` runs out, and prints one `<id> <state>` line per job, or `{"jobs": [records], "timed_out": bool}` with `--json`. If the daemon dies meanwhile, it restarts it and keeps waiting. It exits 0 when every job succeeded, 1 otherwise.
-- `vai cancel` and `vai resubmit` print the ids they changed, one per line.
+- `vai pause` holds queued jobs back from starting, and `vai resume` queues them again at their original place in the submit order (a resumed job starts ahead of jobs submitted after it, when it fits). Only a queued job can be paused and only a paused one resumed; anything else is refused and nothing changes. A paused job holds no CPUs, can be cancelled, and does not end a `vai wait`. A daemon that stops while jobs are paused leaves them `stale`, like queued ones. Running jobs are never paused or signalled.
+- `vai cancel`, `vai pause`, `vai resume` and `vai resubmit` print the ids they changed, one per line.
 - `vai daemon status` prints `running …` and exits 0, or `not running` and exits 1.
 
 Errors, such as an unknown id or a job larger than the budget, exit 1; usage errors exit 2. `DURATION` is a number of seconds, optionally followed by `s`, `m` or `h`.
 
-Not implemented yet: `submit --sweep`, `--max-running`, GPUs, pause and resume, `vai clean` and `vai mcp` do not exist yet (`submit --sweep` exits 1 with `` `vai submit --sweep` is not implemented yet ``). The daemon runs on Unix only.
+Not implemented yet: `submit --sweep`, `--max-running`, GPUs, `vai clean` and `vai mcp` do not exist yet (`submit --sweep` exits 1 with `` `vai submit --sweep` is not implemented yet ``). The daemon runs on Unix only.
 
 ## Caveats
 

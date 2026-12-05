@@ -166,6 +166,28 @@ impl JobRecord {
         Ok(())
     }
 
+    /// Holds a queued job back from starting.
+    ///
+    /// # Errors
+    ///
+    /// [`TransitionError`] unless it is queued.
+    pub fn pause(&mut self) -> Result<(), TransitionError> {
+        self.allow(JobState::Paused, &[JobState::Queued])?;
+        self.state = JobState::Paused;
+        Ok(())
+    }
+
+    /// Queues a paused job again.
+    ///
+    /// # Errors
+    ///
+    /// [`TransitionError`] unless it is paused.
+    pub fn resume(&mut self) -> Result<(), TransitionError> {
+        self.allow(JobState::Queued, &[JobState::Paused])?;
+        self.state = JobState::Queued;
+        Ok(())
+    }
+
     /// Marks a job that was running when the daemon died, and whose process
     /// is still there, as orphaned.
     ///
