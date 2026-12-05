@@ -14,7 +14,6 @@ mod schedule;
 mod server;
 mod state;
 mod store;
-mod watch;
 
 pub use environment::job_env;
 pub use paths::{Paths, PathsError};

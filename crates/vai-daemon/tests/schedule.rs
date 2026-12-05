@@ -270,7 +270,7 @@ fn a_running_job_keeps_its_cpus_until_its_process_ends() {
     let mut state = state(4);
     let id = submit(&mut state, 4).unwrap();
     schedule(&mut state);
-    let process = process(42, 7);
+    let process = process(42);
     state.spawned(id, process, BTreeMap::new(), 3).unwrap();
     assert_eq!(state.job(id).unwrap().record().started_ms(), Some(3));
 
@@ -299,7 +299,7 @@ fn cancelling_or_spawning_an_unknown_job_is_an_error() {
     );
     let id = submit(&mut state, 1).unwrap();
     assert_eq!(
-        state.spawned(id, process(1, 1), BTreeMap::new(), 0),
+        state.spawned(id, process(1), BTreeMap::new(), 0),
         Err(StateError::NotRunning {
             id,
             state: JobState::Queued
@@ -351,8 +351,8 @@ fn record(id: u64, n: u32, job_state: JobState, process: Option<Process>) -> Job
 
 #[test]
 fn restoring_orphans_live_jobs_loses_dead_ones_and_stales_queued_ones() {
-    let alive = process(10, 1);
-    let dead = process(11, 1);
+    let alive = process(10);
+    let dead = process(11);
     let records = [
         record(1, 3, JobState::Running, Some(alive)),
         record(2, 1, JobState::Running, Some(dead)),
@@ -388,7 +388,7 @@ fn restoring_orphans_live_jobs_loses_dead_ones_and_stales_queued_ones() {
 
 #[test]
 fn a_fresh_job_waits_for_an_orphan_and_starts_once_it_is_lost() {
-    let orphan = process(10, 1);
+    let orphan = process(10);
     let records = [record(1, 4, JobState::Running, Some(orphan))];
     let (mut state, _) = State::restore(cpus(4), [], records, JobId::new(2), 0, |_| true);
     let fresh = submit(&mut state, 4).unwrap();
@@ -405,7 +405,7 @@ fn a_fresh_job_waits_for_an_orphan_and_starts_once_it_is_lost() {
 
 #[test]
 fn orphans_over_a_smaller_budget_block_everything_until_they_end() {
-    let records = [record(1, 8, JobState::Running, Some(process(10, 1)))];
+    let records = [record(1, 8, JobState::Running, Some(process(10)))];
     let (mut state, _) = State::restore(cpus(4), [], records, JobId::new(2), 0, |_| true);
     assert_eq!(state.free_cpus(), 0);
     submit(&mut state, 1).unwrap();
@@ -450,8 +450,8 @@ fn a_stale_job_larger_than_a_shrunk_budget_cannot_be_resubmitted() {
     );
 }
 
-fn process(pid: u32, start_time: u64) -> Process {
-    Process::new(pid, Some(start_time)).unwrap()
+fn process(pid: u32) -> Process {
+    Process::new(pid).unwrap()
 }
 
 /// A record in any `job_state`, built as it would be read back from disk.
@@ -489,7 +489,7 @@ fn a_running_record_without_a_process_is_lost() {
 
 #[test]
 fn restoring_the_same_job_twice_reserves_its_cpus_once() {
-    let orphan = process(10, 1);
+    let orphan = process(10);
     let records = [
         record(1, 3, JobState::Running, Some(orphan)),
         record(1, 3, JobState::Running, Some(orphan)),
@@ -666,7 +666,7 @@ fn sweep_record(id: u64, index: usize, job_state: JobState, process: Option<Proc
 #[test]
 fn restoring_counts_an_orphaned_sweep_job_against_the_cap() {
     let records = [
-        sweep_record(1, 0, JobState::Running, Some(process(10, 1))),
+        sweep_record(1, 0, JobState::Running, Some(process(10))),
         sweep_record(2, 1, JobState::Stale, None),
         sweep_record(3, 2, JobState::Stale, None),
     ];
@@ -706,8 +706,8 @@ fn restoring_a_sweep_without_a_stored_cap_leaves_it_uncapped() {
 #[test]
 fn restoring_the_same_sweep_job_twice_counts_it_once() {
     let records = [
-        sweep_record(1, 0, JobState::Running, Some(process(10, 1))),
-        sweep_record(1, 0, JobState::Running, Some(process(10, 1))),
+        sweep_record(1, 0, JobState::Running, Some(process(10))),
+        sweep_record(1, 0, JobState::Running, Some(process(10))),
         sweep_record(2, 1, JobState::Stale, None),
     ];
     let sweeps = [(name("grid"), cpus(1))];
@@ -774,8 +774,8 @@ fn only_final_jobs_can_be_forgotten_and_a_refusal_forgets_nothing() {
 #[test]
 fn stale_and_orphaned_jobs_are_not_finished() {
     let queued = record(1, 1, JobState::Queued, None);
-    let running = record(2, 1, JobState::Running, Some(process(10, 1)));
-    let lost = record(3, 1, JobState::Running, Some(process(11, 1)));
+    let running = record(2, 1, JobState::Running, Some(process(10)));
+    let lost = record(3, 1, JobState::Running, Some(process(11)));
     let (state, _) = State::restore(
         cpus(4),
         [],

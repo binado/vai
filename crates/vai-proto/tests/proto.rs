@@ -469,7 +469,7 @@ fn a_finished_record_keeps_its_process_and_exit() {
     record
         .record_spawn(
             2_000,
-            Process::new(123, Some(99)).unwrap(),
+            Process::new(123).unwrap(),
             BTreeMap::from([("OMP_NUM_THREADS".to_owned(), "2".to_owned())]),
         )
         .unwrap();
@@ -478,7 +478,7 @@ fn a_finished_record_keeps_its_process_and_exit() {
         .unwrap();
 
     let value = serde_json::to_value(&record).unwrap();
-    assert_eq!(value["process"], json!({"pid": 123, "start_time": 99}));
+    assert_eq!(value["process"], json!({"pid": 123}));
     assert_eq!(value["exit"], json!({"signal": 15}));
     assert_eq!(value["state"], "failed");
     assert_eq!(value["env_set"], json!({"OMP_NUM_THREADS": "2"}));
@@ -580,12 +580,12 @@ fn job_ids_start_at_one_and_never_overflow() {
 #[test]
 fn a_process_needs_a_pid_that_names_one_group() {
     for pid in [0, u32::try_from(i32::MAX).unwrap() + 1, u32::MAX] {
-        assert_eq!(Process::new(pid, None), Err(ParseError::Process(pid)));
+        assert_eq!(Process::new(pid), Err(ParseError::Process(pid)));
         let text = format!(r#"{{"pid": {pid}}}"#);
         assert!(serde_json::from_str::<Process>(&text).is_err(), "{text}");
     }
     let process: Process = serde_json::from_str(r#"{"pid": 5}"#).unwrap();
-    assert_eq!((process.pid(), process.start_time()), (5, None));
+    assert_eq!(process.pid(), 5);
     assert_eq!(serde_json::to_value(process).unwrap(), json!({"pid": 5}));
 }
 
@@ -625,7 +625,7 @@ fn a_record_moves_only_along_legal_transitions() {
     );
     assert!(
         queued
-            .record_spawn(1, Process::new(5, None).unwrap(), BTreeMap::new())
+            .record_spawn(1, Process::new(5).unwrap(), BTreeMap::new())
             .is_err()
     );
     assert!(queued.requeue().is_err());
@@ -719,7 +719,7 @@ fn a_reaped_record_round_trips_its_rusage() {
     let mut record = record();
     record.mark_running().unwrap();
     record
-        .record_spawn(2_000, Process::new(123, None).unwrap(), BTreeMap::new())
+        .record_spawn(2_000, Process::new(123).unwrap(), BTreeMap::new())
         .unwrap();
     let usage = Rusage::new(4096, 1_500, 250);
     record
@@ -754,7 +754,7 @@ fn a_record_refuses_a_rusage_its_state_cannot_have() {
         "nor one that was running but not spawned"
     );
     queued
-        .record_spawn(1, Process::new(5, None).unwrap(), BTreeMap::new())
+        .record_spawn(1, Process::new(5).unwrap(), BTreeMap::new())
         .unwrap();
     assert!(
         queued
