@@ -472,3 +472,25 @@ fn restarting_the_daemon_keeps_its_running_jobs() {
         home.state_of(id) == "cancelled"
     });
 }
+
+#[test]
+fn stopping_the_daemon_with_a_signal_does_not_wait_for_its_jobs() {
+    let home = Home::new();
+    let id = home.submit(&["--", "sleep", "30"]);
+    home.until("the job to run", || home.state_of(id) == "running");
+    let lock = std::fs::read_to_string(home.state().join("daemon.lock")).unwrap();
+    let pid = lock.trim();
+
+    let sent = Command::new("kill").args(["-TERM", pid]).status().unwrap();
+    assert!(sent.success());
+
+    home.until("the daemon to exit", || {
+        !Command::new("kill")
+            .args(["-0", pid])
+            .stderr(Stdio::null())
+            .status()
+            .unwrap()
+            .success()
+    });
+    assert_eq!(home.state_of(id), "orphaned", "the job outlived its daemon");
+}

@@ -11,7 +11,7 @@ use vai_daemon::{Config, DaemonError, Paths, Store, run};
 use vai_proto::{
     Argv, Cancel, Exit, Handshake, JobId, JobRecord, JobState, LogRange, LogStream, Logs, Pause,
     Process, Request, RequestError, Response, Resubmit, Resume, Show, Shutdown, Status, Submit,
-    Target, Wait,
+    Target, Threads, Wait,
 };
 
 struct Daemon {
@@ -77,6 +77,21 @@ impl Daemon {
                 "PATH".to_owned(),
                 std::env::var("PATH").unwrap(),
             )]));
+        match self.request(Request::Submit(submit)).await {
+            Response::Submitted { id } => id,
+            other => panic!("not submitted: {other:?}"),
+        }
+    }
+
+    async fn submit_env(&self, cpus: u32, threads: Threads) -> JobId {
+        let argv = Argv::new(vec!["env".to_owned()]).unwrap();
+        let submit = Submit::new(argv, PathBuf::from("/"))
+            .with_cpus(NonZeroU32::new(cpus).unwrap())
+            .with_threads(threads)
+            .with_env(BTreeMap::from([
+                ("PATH".to_owned(), std::env::var("PATH").unwrap()),
+                ("OMP_NUM_THREADS".to_owned(), "99".to_owned()),
+            ]));
         match self.request(Request::Submit(submit)).await {
             Response::Submitted { id } => id,
             other => panic!("not submitted: {other:?}"),
@@ -188,12 +203,31 @@ async fn a_job_runs_to_success_with_its_output_in_its_logs() {
     assert_eq!(jobs[0].state(), JobState::Succeeded);
     assert_eq!(jobs[0].exit(), Some(Exit::Code(0)));
     assert!(jobs[0].process().is_some() && jobs[0].ended_ms().is_some());
+    assert!(jobs[0].rusage().is_some());
     assert_eq!(daemon.logs(Logs::new(Target::Job(id))).await.0, "out\n");
     let stderr = Logs::new(Target::Job(id)).with_stream(LogStream::Stderr);
     assert_eq!(daemon.logs(stderr).await.0, "err\n");
     let store = Store::open(daemon.paths.clone()).unwrap();
     assert_eq!(store.read(id).unwrap(), jobs[0], "meta.json is up to date");
     assert_eq!(store.next_id().unwrap(), JobId::new(2));
+    daemon.shut_down().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_job_records_its_peak_memory_and_cpu_time() {
+    let daemon = start(1).await;
+    // Sorting one 50 MB line holds it in memory and costs CPU time.
+    let script = "head -c 50000000 /dev/zero | tr '\\0' a | sort >/dev/null";
+    let id = daemon.submit(1, &["sh", "-c", script]).await;
+
+    let (jobs, _) = daemon.wait(&[id], None).await;
+
+    assert_eq!(jobs[0].state(), JobState::Succeeded);
+    let usage = jobs[0].rusage().expect("a reaped job has a usage");
+    assert!(usage.max_rss_bytes() >= 50_000_000, "{usage:?}");
+    assert!(usage.user_us() + usage.system_us() > 0, "{usage:?}");
+    let store = Store::open(daemon.paths.clone()).unwrap();
+    assert_eq!(store.read(id).unwrap().rusage(), Some(usage));
     daemon.shut_down().await;
 }
 
@@ -207,7 +241,9 @@ async fn a_failing_or_unstartable_job_fails() {
 
     assert_eq!(jobs[0].state(), JobState::Failed);
     assert_eq!(jobs[0].exit(), Some(Exit::Code(3)));
+    assert!(jobs[0].rusage().is_some(), "a failed job was reaped too");
     assert_eq!(jobs[1].state(), JobState::Failed);
+    assert_eq!(jobs[1].rusage(), None, "a job that did not start has none");
     let stderr = Logs::new(Target::Job(missing)).with_stream(LogStream::Stderr);
     let (text, _) = daemon.logs(stderr).await;
     assert!(text.starts_with("vai: failed to start:"), "{text}");
@@ -370,7 +406,12 @@ async fn cancelling_kills_the_whole_process_group() {
     let (jobs, _) = daemon.wait(&[running, queued], None).await;
     assert_eq!(jobs[0].state(), JobState::Cancelled);
     assert_eq!(jobs[0].exit(), Some(Exit::Signal(15)));
+    assert!(
+        jobs[0].rusage().is_some(),
+        "a cancelled running job was reaped"
+    );
     assert_eq!(jobs[1].state(), JobState::Cancelled);
+    assert_eq!(jobs[1].rusage(), None);
     assert_eq!(
         jobs[1].started_ms(),
         None,
@@ -507,7 +548,7 @@ async fn a_restarted_daemon_orphans_live_jobs_and_stales_queued_ones() {
     let mut orphan = JobRecord::queued(JobId::new(1), &submit, 0);
     orphan.mark_running().unwrap();
     orphan
-        .record_spawn(1, Process::new(pid, Some(12345)).unwrap())
+        .record_spawn(1, Process::new(pid, Some(12345)).unwrap(), BTreeMap::new())
         .unwrap();
     store.write(&orphan).unwrap();
     store
@@ -529,6 +570,7 @@ async fn a_restarted_daemon_orphans_live_jobs_and_stales_queued_ones() {
     let (jobs, _) = daemon.wait(&[JobId::new(1), fresh], None).await;
     assert_eq!(jobs[0].state(), JobState::Lost);
     assert_eq!(jobs[0].exit(), None);
+    assert_eq!(jobs[0].rusage(), None, "a lost job was not reaped by us");
     assert!(!group_exists(pid), "lost only once the whole group ended");
     assert_eq!(jobs[1].state(), JobState::Succeeded);
 
@@ -674,4 +716,45 @@ async fn a_job_whose_record_cannot_be_written_before_it_starts_fails_without_run
     assert!(text.starts_with("vai: failed to start:"), "{text}");
     let _dir = daemon.shut_down().await;
     assert!(!marker.exists(), "the job never started");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_job_gets_the_variables_vai_sets_over_the_submitted_ones() {
+    let daemon = start(4).await;
+    let auto = daemon.submit_env(2, Threads::Auto).await;
+    let off = daemon.submit_env(2, Threads::Off).await;
+    let (jobs, _) = daemon.wait(&[auto, off], None).await;
+
+    for (job, omp) in jobs.iter().zip(["2", "99"]) {
+        let (log, _) = daemon.logs(Logs::new(Target::Job(job.id()))).await;
+        assert!(
+            log.lines().any(|l| l == format!("OMP_NUM_THREADS={omp}")),
+            "{log}"
+        );
+        assert!(log.lines().any(|l| l == "CUDA_VISIBLE_DEVICES="), "{log}");
+        assert!(
+            log.lines().any(|l| l == format!("VAI_JOB_ID={}", job.id())),
+            "{log}"
+        );
+    }
+    assert_eq!(jobs[0].env_set().get("OMP_NUM_THREADS").unwrap(), "2");
+    assert!(!jobs[1].env_set().contains_key("OMP_NUM_THREADS"));
+    assert_eq!(jobs[1].env_set()["VAI_JOB_ID"], off.to_string());
+    let store = Store::open(daemon.paths.clone()).unwrap();
+    assert_eq!(store.read(auto).unwrap(), jobs[0], "meta.json lists them");
+    daemon.shut_down().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_queued_job_has_set_no_variables() {
+    let daemon = start(1).await;
+    let running = daemon.submit(1, &["sleep", "30"]).await;
+    let queued = daemon.submit(1, &["true"]).await;
+    let job = daemon.show(queued).await;
+    assert_eq!(job.state(), JobState::Queued);
+    assert!(job.env_set().is_empty());
+    daemon
+        .request(Request::Cancel(Cancel::new(vec![Target::Job(running)])))
+        .await;
+    daemon.shut_down().await;
 }

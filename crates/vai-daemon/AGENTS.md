@@ -3,7 +3,8 @@
 The daemon, built bottom-up from `DESIGN.md`: the state and the scheduling policy
 (pure, tested with plain `#[test]`s), the store, process handling, and the tokio
 server. Unix only. `#![forbid(unsafe_code)]`: platform calls go through `nix`,
-`rustix` (Linux) and `libproc` (macOS).
+`rustix` (Linux), `libproc` (macOS) and `wait4` (reaping a job's leader with its rusage;
+neither `nix` nor `rustix` exposes `wait4`).
 
 ## Modules
 
@@ -22,6 +23,7 @@ server. Unix only. `#![forbid(unsafe_code)]`: platform calls go through `nix`,
 - **`schedule`** — `schedule(&mut State) -> Vec<Start>`: FIFO with backfill over the
   queued jobs. It decides with a local free-CPU count, then calls the crate-private
   `State::start` for each job it picked.
+- **`environment`** — `job_env(&JobRecord)`: the variables vai sets for a job (thread variables per `threads`, `CUDA_VISIBLE_DEVICES`, `VAI_JOB_ID`); pure. The server computes them at spawn, `process::spawn` applies them over the submitted environment, and they are recorded in the job's `env_set` with the process. `VAI_SWEEP*` belong here when sweeps arrive.
 - **`paths`** — `Paths`: `$XDG_STATE_HOME/vai` (absolute only) or
   `~/.local/state/vai`, and the files under it (`vai.sock`, `daemon.lock`,
   `daemon.log`, `next_id`, `jobs/<id>/{meta.json,stdout.log,stderr.log}`,
@@ -30,7 +32,7 @@ server. Unix only. `#![forbid(unsafe_code)]`: platform calls go through `nix`,
 - **`store`** — `Store`: creates the directories (0700), writes `meta.json` and
   `next_id` atomically (`.partial`, fsync, rename), `scan`s records back (skipping
   and reporting bad ones), and opens the logs for appending.
-- **`process`** (private) — spawns a job in its own process group with output on its
+- **`process`** (private) — spawns a job (a `std` child, reaped by `reap` on a blocking thread with `wait4`) in its own process group with output on its
   log files; reads a process's start time (`/proc/<pid>/stat` on Linux, `libproc` on
   macOS); `alive`, `terminate` (SIGTERM, then SIGKILL after the grace).
 - **`watch`** (private) — waits for an orphan: the leader's exit on a blocking
@@ -50,8 +52,7 @@ server. Unix only. `#![forbid(unsafe_code)]`: platform calls go through `nix`,
 
 ## Not yet
 
-GPUs, sweeps and `max_running`, thread variables, provenance and
-rusage. Add each with its tests, following `DESIGN.md`.
+GPUs, sweeps and `max_running`, and provenance. Add each with its tests, following `DESIGN.md`.
 
 ## Testing
 
