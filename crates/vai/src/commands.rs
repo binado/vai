@@ -168,7 +168,7 @@ pub fn show(args: &jobs::Show) -> Result<Exit, Error> {
 
 fn show_job(client: &mut Client, target: &Target) -> Result<JobRecord, Error> {
     match client.request(&Request::Show(Show::new(target.clone())))? {
-        Response::Job { job } => Ok(job),
+        Response::Job { job } => Ok(*job),
         other => Err(unexpected(&other)),
     }
 }

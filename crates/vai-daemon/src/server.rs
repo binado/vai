@@ -161,6 +161,7 @@ pub async fn run(paths: Paths, config: Config) -> Result<(), DaemonError> {
     let next_id = store.next_id()?;
     let (state, changed) = State::restore(
         config.cpus,
+        [],
         scan.into_records(),
         next_id,
         now_ms(),
@@ -603,7 +604,7 @@ impl Daemon {
         let shared = self.lock();
         let id = shared.resolve_one(show.target())?;
         let job = shared.records(&[id]).remove(0);
-        Ok(Response::Job { job })
+        Ok(Response::Job { job: Box::new(job) })
     }
 
     fn logs(&self, logs: &Logs) -> Result<Response, RequestError> {

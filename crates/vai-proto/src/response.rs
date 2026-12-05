@@ -23,7 +23,7 @@ pub enum Response {
     /// One job.
     Job {
         /// Its record.
-        job: JobRecord,
+        job: Box<JobRecord>,
     },
     /// Part of a job's output.
     Logs {
