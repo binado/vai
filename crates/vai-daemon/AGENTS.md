@@ -17,10 +17,15 @@ server. Unix only. `#![forbid(unsafe_code)]`: platform calls go through `nix`,
   next_id, now, alive)` rebuilds the state after a restart (running → orphaned or
   lost, queued/paused → stale) and returns the ids whose record changed;
   `check_resubmit` and `resubmit` queue a stale job again, and `withdraw` forgets a job
-  that was just submitted and could not be stored. Only `restore` can leave the reserved
+  that was just submitted and could not be stored. `submit_sweep(name, max_running,
+  submits, now)` queues a sweep's jobs together (indexed from 0, all or nothing; a
+  name is never reused); `State` keeps per sweep its `max_running`, its jobs by index
+  and how many hold a reservation (orphans included), and `resolve` answers sweep
+  targets. `restore` takes each sweep's stored `max_running` (a sweep not listed is
+  uncapped) and rebuilds the counts. Only `restore` can leave the reserved
   CPUs above a shrunk capacity; `start` asserts that scheduling never does.
 - **`schedule`** — `schedule(&mut State) -> Vec<Start>`: FIFO with backfill over the
-  queued jobs. It decides with a local free-CPU count, then calls the crate-private
+  queued jobs; a job whose sweep is at `max_running` is skipped, not blocking. It decides with a local free-CPU count, then calls the crate-private
   `State::start` for each job it picked.
 - **`paths`** — `Paths`: `$XDG_STATE_HOME/vai` (absolute only) or
   `~/.local/state/vai`, and the files under it (`vai.sock`, `daemon.lock`,
@@ -50,7 +55,7 @@ server. Unix only. `#![forbid(unsafe_code)]`: platform calls go through `nix`,
 
 ## Not yet
 
-GPUs, sweeps and `max_running`, pause/resume, thread variables, provenance and
+GPUs, sweeps on the wire and on disk (`submit --sweep`, `sweeps/<name>.json`; the server restores with no sweeps), pause/resume, thread variables, provenance and
 rusage. Add each with its tests, following `DESIGN.md`.
 
 ## Testing

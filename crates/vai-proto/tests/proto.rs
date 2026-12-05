@@ -7,7 +7,7 @@ use serde_json::json;
 use vai_proto::{
     Argv, Cancel, Exit, Handshake, JobId, JobRecord, JobState, LogRange, LogStream, Logs,
     ParseError, Process, Request, RequestError, Response, Resubmit, Show, Shutdown, Status, Submit,
-    SweepName, Target, Threads, Wait,
+    SweepJob, SweepName, Target, Threads, Wait,
 };
 
 fn argv(words: &[&str]) -> Argv {
@@ -299,6 +299,39 @@ fn a_record_starts_queued_with_what_was_submitted() {
             "state": "queued",
             "submitted_ms": 1000,
         })
+    );
+}
+
+#[test]
+fn a_record_in_a_sweep_round_trips() {
+    let job = SweepJob::new("grid".parse().unwrap(), 3);
+    let record = record().in_sweep(job);
+    assert_eq!(record.sweep().map(SweepName::as_str), Some("grid"));
+    assert_eq!(record.index(), Some(3));
+
+    let value = serde_json::to_value(&record).unwrap();
+    assert_eq!(
+        (&value["sweep"], &value["index"]),
+        (&json!("grid"), &json!(3))
+    );
+    let back: JobRecord = serde_json::from_value(value).unwrap();
+    assert_eq!(back, record);
+}
+
+#[test]
+fn a_record_with_a_sweep_but_no_index_or_the_reverse_is_rejected() {
+    let base = serde_json::to_value(record()).unwrap();
+    for (field, value) in [("sweep", json!("grid")), ("index", json!(0))] {
+        let mut bad = base.clone();
+        bad[field] = value;
+        assert!(serde_json::from_value::<JobRecord>(bad).is_err(), "{field}");
+    }
+    let mut bad = base;
+    bad["sweep"] = json!("12");
+    bad["index"] = json!(0);
+    assert!(
+        serde_json::from_value::<JobRecord>(bad).is_err(),
+        "bad name"
     );
 }
 

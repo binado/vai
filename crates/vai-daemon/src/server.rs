@@ -153,6 +153,7 @@ pub async fn run(paths: Paths, config: Config) -> Result<(), DaemonError> {
     let next_id = store.next_id()?;
     let (state, changed) = State::restore(
         config.cpus,
+        [],
         scan.into_records(),
         next_id,
         now_ms(),

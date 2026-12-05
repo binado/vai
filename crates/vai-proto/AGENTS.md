@@ -27,7 +27,9 @@ on `serde` and `thiserror`: no tokio, no I/O, no CLI crates. `#![forbid(unsafe_c
   `RequestError` (`#[non_exhaustive]`, tagged on `"kind"`), whose messages the CLI
   prints as they are.
 - **`JobRecord`** — the `meta.json` schema and what `show`, `ps` and `wait` return:
-  one type on disk and on the wire. Times are Unix milliseconds. Its state moves only
+  one type on disk and on the wire. A job in a sweep has `sweep` and `index` (from 0),
+  both or neither; the fields are optional and skipped when absent, so
+  `PROTOCOL_VERSION` is unchanged. Times are Unix milliseconds. Its state moves only
   through transition methods (`mark_running`, `record_spawn`, `end`, …), and one read
   from disk or the socket is refused when its fields contradict its state. `Process`
   holds a pid that names one group (1 to `i32::MAX`, checked when read) and an opaque,
