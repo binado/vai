@@ -138,24 +138,6 @@ pub enum StateError {
         state: JobState,
     },
 
-    /// Only queued jobs can be paused.
-    #[error("job {id} is {state}, not queued")]
-    NotQueued {
-        /// The job.
-        id: JobId,
-        /// Its state.
-        state: JobState,
-    },
-
-    /// Only paused jobs can be resumed.
-    #[error("job {id} is {state}, not paused")]
-    NotPaused {
-        /// The job.
-        id: JobId,
-        /// Its state.
-        state: JobState,
-    },
-
     /// Only stale jobs can be resubmitted.
     #[error("job {id} is {state}, not stale")]
     NotStale {
@@ -210,7 +192,7 @@ impl State {
     /// `alive` says whether a recorded process is still the one the job
     /// started. Running jobs whose process is alive become `Orphaned` and
     /// keep their reservation; other running jobs become `Lost`. Queued and
-    /// paused jobs become `Stale`, since their environment is gone.
+    /// jobs become `Stale`, since their environment is gone.
     ///
     /// `sweeps` holds the `max_running` of each sweep, as stored. A job whose
     /// sweep is not listed is not capped. Orphaned sweep jobs count toward
@@ -242,7 +224,7 @@ impl State {
                         record.end(JobState::Lost, now_ms, None)
                     }
                 }
-                JobState::Queued | JobState::Paused => record.mark_stale(),
+                JobState::Queued => record.mark_stale(),
                 _ => Ok(()),
             };
             moved.expect("the state of a restored record can make this move");
@@ -486,66 +468,6 @@ impl State {
         job.env = None;
         self.queued.remove(&id);
         Ok(Cancellation::Cancelled)
-    }
-
-    /// Whether the queued job `id` can be paused, which [`State::pause`] does
-    /// without failing.
-    ///
-    /// # Errors
-    ///
-    /// [`StateError::UnknownJob`], or [`StateError::NotQueued`].
-    pub fn check_pause(&self, id: JobId) -> Result<(), StateError> {
-        let job = self.jobs.get(&id).ok_or(StateError::UnknownJob(id))?;
-        if job.state() != JobState::Queued {
-            return Err(StateError::NotQueued {
-                id,
-                state: job.state(),
-            });
-        }
-        Ok(())
-    }
-
-    /// Holds the queued job `id` back from starting until it is resumed.
-    ///
-    /// # Errors
-    ///
-    /// The errors of [`State::check_pause`].
-    pub fn pause(&mut self, id: JobId) -> Result<(), StateError> {
-        self.check_pause(id)?;
-        let job = self.jobs.get_mut(&id).ok_or(StateError::UnknownJob(id))?;
-        job.record.pause()?;
-        self.queued.remove(&id);
-        Ok(())
-    }
-
-    /// Whether the paused job `id` can be queued again, which
-    /// [`State::resume`] does without failing.
-    ///
-    /// # Errors
-    ///
-    /// [`StateError::UnknownJob`], or [`StateError::NotPaused`].
-    pub fn check_resume(&self, id: JobId) -> Result<(), StateError> {
-        let job = self.jobs.get(&id).ok_or(StateError::UnknownJob(id))?;
-        if job.state() != JobState::Paused {
-            return Err(StateError::NotPaused {
-                id,
-                state: job.state(),
-            });
-        }
-        Ok(())
-    }
-
-    /// Queues the paused job `id` again, at its place in submit order.
-    ///
-    /// # Errors
-    ///
-    /// The errors of [`State::check_resume`].
-    pub fn resume(&mut self, id: JobId) -> Result<(), StateError> {
-        self.check_resume(id)?;
-        let job = self.jobs.get_mut(&id).ok_or(StateError::UnknownJob(id))?;
-        job.record.resume()?;
-        self.queued.insert(id);
-        Ok(())
     }
 
     /// Whether the stale job `id` can be queued again, which

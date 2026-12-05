@@ -48,8 +48,6 @@ fn run(cli: &Cli) -> Result<Exit, Error> {
         Command::Logs(args) => commands::logs(args),
         Command::Wait(args) => commands::wait(args),
         Command::Cancel(args) => commands::cancel(args),
-        Command::Pause(args) => commands::pause(args),
-        Command::Resume(args) => commands::resume(args),
         Command::Clean(args) => commands::clean(args),
         Command::Daemon(args) => commands::daemon(args),
         Command::Mcp => mcp::serve(),

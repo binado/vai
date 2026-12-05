@@ -22,10 +22,6 @@ pub enum Request {
     Wait(Wait),
     /// Cancel jobs.
     Cancel(Cancel),
-    /// Hold queued jobs back from starting.
-    Pause(Pause),
-    /// Queue paused jobs again.
-    Resume(Resume),
     /// Queue stale jobs again.
     Resubmit(Resubmit),
     /// Show one job's record.
@@ -404,42 +400,6 @@ impl Cancel {
     }
 
     /// The jobs and sweeps to cancel.
-    pub fn targets(&self) -> &[Target] {
-        &self.targets
-    }
-}
-
-/// Queued jobs to hold back from starting.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct Pause {
-    targets: Vec<Target>,
-}
-
-impl Pause {
-    /// Pauses every job of `targets`.
-    pub fn new(targets: Vec<Target>) -> Self {
-        Self { targets }
-    }
-
-    /// The jobs and sweeps to pause.
-    pub fn targets(&self) -> &[Target] {
-        &self.targets
-    }
-}
-
-/// Paused jobs to queue again.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct Resume {
-    targets: Vec<Target>,
-}
-
-impl Resume {
-    /// Resumes every job of `targets`.
-    pub fn new(targets: Vec<Target>) -> Self {
-        Self { targets }
-    }
-
-    /// The jobs and sweeps to resume.
     pub fn targets(&self) -> &[Target] {
         &self.targets
     }

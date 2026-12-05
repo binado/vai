@@ -176,95 +176,6 @@ fn a_queued_job_is_cancelled_at_once_and_never_starts() {
     assert_eq!(state.cancel(id, 6), Ok(Cancellation::AlreadyFinal));
 }
 
-// Pausing
-
-#[test]
-fn a_paused_job_is_never_scheduled() {
-    let mut state = state(4);
-    let id = submit(&mut state, 1).unwrap();
-
-    state.pause(id).unwrap();
-
-    assert_eq!(job_state(&state, id), JobState::Paused);
-    assert!(schedule(&mut state).is_empty());
-    assert_eq!(state.free_cpus(), 4);
-}
-
-#[test]
-fn a_resumed_job_goes_back_ahead_of_later_jobs() {
-    let mut state = state(1);
-    let first = submit(&mut state, 1).unwrap();
-    let second = submit(&mut state, 1).unwrap();
-    state.pause(first).unwrap();
-    let third = submit(&mut state, 1).unwrap();
-    assert_eq!(started(&mut state), [second.get()]);
-    state
-        .finish(second, End::Succeeded, Some(Exit::Code(0)), None, 1)
-        .unwrap();
-
-    state.resume(first).unwrap();
-
-    assert_eq!(job_state(&state, first), JobState::Queued);
-    assert_eq!(started(&mut state), [first.get()]);
-    state
-        .finish(first, End::Succeeded, Some(Exit::Code(0)), None, 2)
-        .unwrap();
-    assert_eq!(started(&mut state), [third.get()]);
-}
-
-#[test]
-fn only_queued_jobs_can_be_paused_and_only_paused_ones_resumed() {
-    let mut state = state(1);
-    let running = submit(&mut state, 1).unwrap();
-    let queued = submit(&mut state, 1).unwrap();
-    let cancelled = submit(&mut state, 1).unwrap();
-    state.cancel(cancelled, 0).unwrap();
-    started(&mut state);
-    state.pause(queued).unwrap();
-
-    for (id, job_state) in [
-        (running, JobState::Running),
-        (queued, JobState::Paused),
-        (cancelled, JobState::Cancelled),
-    ] {
-        let error = StateError::NotQueued {
-            id,
-            state: job_state,
-        };
-        assert_eq!(state.pause(id), Err(error.clone()), "{id}");
-        assert_eq!(state.check_pause(id), Err(error));
-    }
-    for (id, job_state) in [
-        (running, JobState::Running),
-        (cancelled, JobState::Cancelled),
-    ] {
-        let error = StateError::NotPaused {
-            id,
-            state: job_state,
-        };
-        assert_eq!(state.resume(id), Err(error.clone()), "{id}");
-        assert_eq!(state.check_resume(id), Err(error));
-    }
-    let unknown = JobId::new(99);
-    assert_eq!(state.pause(unknown), Err(StateError::UnknownJob(unknown)));
-    assert_eq!(state.resume(unknown), Err(StateError::UnknownJob(unknown)));
-    assert_eq!(job_state(&state, running), JobState::Running);
-    assert_eq!(state.free_cpus(), 0, "pausing never touches a reservation");
-}
-
-#[test]
-fn a_paused_job_can_be_cancelled() {
-    let mut state = state(4);
-    let id = submit(&mut state, 1).unwrap();
-    state.pause(id).unwrap();
-
-    assert_eq!(state.cancel(id, 5), Ok(Cancellation::Cancelled));
-
-    assert_eq!(job_state(&state, id), JobState::Cancelled);
-    assert!(state.resume(id).is_err());
-    assert!(schedule(&mut state).is_empty());
-}
-
 #[test]
 fn a_running_job_keeps_its_cpus_until_its_process_ends() {
     let mut state = state(4);
@@ -357,8 +268,7 @@ fn restoring_orphans_live_jobs_loses_dead_ones_and_stales_queued_ones() {
         record(1, 3, JobState::Running, Some(alive)),
         record(2, 1, JobState::Running, Some(dead)),
         record(3, 1, JobState::Queued, None),
-        record(4, 1, JobState::Paused, None),
-        record(5, 1, JobState::Succeeded, None),
+        record(4, 1, JobState::Succeeded, None),
     ];
 
     let (state, changed) = State::restore(cpus(4), [], records, JobId::new(3), 9, |process| {
@@ -372,17 +282,16 @@ fn restoring_orphans_live_jobs_loses_dead_ones_and_stales_queued_ones() {
             JobState::Orphaned,
             JobState::Lost,
             JobState::Stale,
-            JobState::Stale,
             JobState::Succeeded
         ]
     );
-    assert_eq!(changed, [1, 2, 3, 4].map(JobId::new));
+    assert_eq!(changed, [1, 2, 3].map(JobId::new));
     assert_eq!(state.free_cpus(), 1, "the orphan keeps its reservation");
     assert_eq!(
         state.job(JobId::new(2)).unwrap().record().ended_ms(),
         Some(9)
     );
-    assert_eq!(state.next_id(), JobId::new(6), "ids are never reused");
+    assert_eq!(state.next_id(), JobId::new(5), "ids are never reused");
     assert!(state.jobs().all(|job| job.env().is_none()));
 }
 

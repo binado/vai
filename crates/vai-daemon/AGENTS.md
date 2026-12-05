@@ -15,8 +15,8 @@ and `wait4` (reaping a job's leader with its rusage; `nix` does not expose `wait
   job. `cancel` cancels a job that has not started, or returns
   `Cancellation::Signal` for one that holds CPUs. `restore(capacity, sweeps, records,
   next_id, now, alive)` rebuilds the state after a restart (running → orphaned or
-  lost, queued/paused → stale) and returns the ids whose record changed;
-  `pause` takes a queued job out of the queued set and `resume` puts it back (the set is ordered by id, so it keeps its submit position); `check_pause`/`check_resume` refuse without changing anything. `check_resubmit` and `resubmit` queue a stale job again, and `withdraw` forgets a job
+  lost, queued → stale) and returns the ids whose record changed;
+  `check_resubmit` and `resubmit` queue a stale job again, and `withdraw` forgets a job
   that was just submitted and could not be stored. `submit_sweep(name, max_running,
   submits, now)` queues a sweep's jobs together (indexed from 0, all or nothing; a
   name is never reused); `State` keeps per sweep its `max_running`, its jobs by index
