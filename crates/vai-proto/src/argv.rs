@@ -50,3 +50,41 @@ impl From<Argv> for Vec<String> {
         argv.0
     }
 }
+
+/// The commands of a sweep: at least one.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "Vec<Argv>", into = "Vec<Argv>")]
+pub struct Argvs(Vec<Argv>);
+
+impl Argvs {
+    /// Checks that `argvs` is not empty.
+    ///
+    /// # Errors
+    ///
+    /// [`ParseError::EmptySweep`] when `argvs` is empty.
+    pub fn new(argvs: Vec<Argv>) -> Result<Self, ParseError> {
+        if argvs.is_empty() {
+            return Err(ParseError::EmptySweep);
+        }
+        Ok(Self(argvs))
+    }
+
+    /// The commands, in order.
+    pub fn iter(&self) -> std::slice::Iter<'_, Argv> {
+        self.0.iter()
+    }
+}
+
+impl TryFrom<Vec<Argv>> for Argvs {
+    type Error = ParseError;
+
+    fn try_from(argvs: Vec<Argv>) -> Result<Self, ParseError> {
+        Self::new(argvs)
+    }
+}
+
+impl From<Argvs> for Vec<Argv> {
+    fn from(argvs: Argvs) -> Self {
+        argvs.0
+    }
+}

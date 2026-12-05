@@ -18,7 +18,7 @@ mod response;
 mod target;
 mod threads;
 
-pub use argv::Argv;
+pub use argv::{Argv, Argvs};
 pub use error::ParseError;
 pub use handshake::{Handshake, PROTOCOL_VERSION, VersionMismatch};
 pub use job::{JobId, JobState};

@@ -24,7 +24,7 @@ use vai_proto::{
 };
 
 use crate::client::Client;
-use crate::commands::{environment, shown};
+use crate::commands::{environment, millis, shown};
 use crate::error::Error;
 use crate::execute::Exit;
 use crate::provenance;
@@ -252,22 +252,22 @@ impl Daemon {
             None => here,
         };
         let env = environment();
-        let mut submit = Submit::new(argv, cwd.clone())
-            .with_provenance(provenance::capture(&cwd, &env))
-            .with_env(env)
-            .with_session(&self.session);
+        let mut submit = Submit {
+            provenance: Some(provenance::capture(&cwd, &env)),
+            env,
+            session: Some(self.session.clone()),
+            label: args.label,
+            ..Submit::new(argv, cwd)
+        };
         if let Some(cpus) = args.cpus {
             let cpus = std::num::NonZeroU32::new(cpus)
                 .ok_or_else(|| Failure::Params("`cpus` must be at least 1".to_owned()))?;
-            submit = submit.with_cpus(cpus);
+            submit.cpus = cpus;
         }
         if let Some(threads) = args.threads {
             let threads =
                 Threads::from_str(&threads).map_err(|error| Failure::Params(error.to_string()))?;
-            submit = submit.with_threads(threads);
-        }
-        if let Some(label) = args.label {
-            submit = submit.with_label(label);
+            submit.threads = threads;
         }
         match self.request(&Request::Submit(submit))? {
             Response::Submitted { id } => Ok(json!({ "id": id })),
@@ -276,13 +276,10 @@ impl Daemon {
     }
 
     fn status(&self, args: StatusArgs) -> Result<Value, Failure> {
-        let mut status = Status::all();
-        if let Some(target) = args.target {
-            status = status.of(target_of(&target)?);
-        }
-        if !args.all {
-            status = status.in_session(&self.session);
-        }
+        let status = Status {
+            target: args.target.map(|target| target_of(&target)).transpose()?,
+            session: (!args.all).then(|| self.session.clone()),
+        };
         match self.request(&Request::Status(status))? {
             Response::Jobs { jobs } => Ok(summaries(&jobs)),
             other => Err(unexpected(&other)),
@@ -290,7 +287,9 @@ impl Daemon {
     }
 
     fn show(&self, args: ShowArgs) -> Result<Value, Failure> {
-        match self.request(&Request::Show(Show::new(target_of(&args.target)?)))? {
+        match self.request(&Request::Show(Show {
+            target: target_of(&args.target)?,
+        }))? {
             Response::Job { job } => Ok(serde_json::to_value(job).expect("records serialize")),
             other => Err(unexpected(&other)),
         }
@@ -311,9 +310,11 @@ impl Daemon {
         } else {
             LogStream::Stdout
         };
-        let logs = Logs::new(target_of(&args.target)?)
-            .with_stream(stream)
-            .with_range(range);
+        let logs = Logs {
+            target: target_of(&args.target)?,
+            stream,
+            range,
+        };
         match self.request(&Request::Logs(logs))? {
             Response::Logs { text, next_offset } => {
                 Ok(json!({ "text": text, "next_offset": next_offset }))
@@ -329,8 +330,10 @@ impl Daemon {
         let timeout = Duration::from_secs(args.timeout_secs.min(MAX_WAIT_SECS));
         let deadline = Instant::now() + timeout;
         let (jobs, timed_out) = loop {
-            let wait = Wait::new(targets.clone())
-                .with_timeout(deadline.saturating_duration_since(Instant::now()));
+            let wait = Wait {
+                targets: targets.clone(),
+                timeout_ms: Some(millis(deadline.saturating_duration_since(Instant::now()))),
+            };
             let mut client = Client::connect_or_start(&self.paths)?;
             match client.request(&Request::Wait(wait)) {
                 Ok(Response::Waited { jobs, timed_out }) => break (jobs, timed_out),
@@ -343,7 +346,9 @@ impl Daemon {
     }
 
     fn cancel(&self, args: CancelArgs) -> Result<Value, Failure> {
-        match self.request(&Request::Cancel(Cancel::new(targets_of(&args.targets)?)))? {
+        match self.request(&Request::Cancel(Cancel {
+            targets: targets_of(&args.targets)?,
+        }))? {
             Response::Cancelled { ids } => Ok(json!({ "cancelled": ids })),
             other => Err(unexpected(&other)),
         }

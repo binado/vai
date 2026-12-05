@@ -13,9 +13,11 @@ fn cpus(n: u32) -> NonZeroU32 {
 
 fn request(n: u32) -> Submit {
     let argv = Argv::new(vec!["true".to_owned()]).unwrap();
-    Submit::new(argv, PathBuf::from("/"))
-        .with_cpus(cpus(n))
-        .with_env(BTreeMap::from([("A".to_owned(), "1".to_owned())]))
+    Submit {
+        cpus: cpus(n),
+        env: BTreeMap::from([("A".to_owned(), "1".to_owned())]),
+        ..Submit::new(argv, PathBuf::from("/"))
+    }
 }
 
 fn submit(state: &mut State, n: u32) -> Result<JobId, StateError> {
@@ -228,7 +230,10 @@ fn listing_puts_stale_jobs_first_and_filters_by_session() {
         (2, "b", JobState::Queued),
         (3, "a", JobState::Queued),
     ] {
-        let submit = request(1).with_session(session);
+        let submit = Submit {
+            session: Some(session.to_owned()),
+            ..request(1)
+        };
         records.push(record_in(JobId::new(id), &submit, job_state, None));
     }
     let (state, _) = State::restore(cpus(4), records, JobId::new(1), 0, |_| true);

@@ -587,7 +587,7 @@ impl Daemon {
         let mut shared = self.lock();
         let ids = shared
             .state
-            .submit_sweep(sweep.name(), &sweep.submits(), now_ms())?;
+            .submit_sweep(&sweep.name, &sweep.submits(), now_ms())?;
         let stored = shared
             .store
             .set_next_id(shared.state.next_id())
@@ -609,20 +609,20 @@ impl Daemon {
         drop(shared);
         self.wake.notify_one();
         Ok(Response::SweepSubmitted {
-            sweep: sweep.name().clone(),
+            sweep: sweep.name.clone(),
             ids,
         })
     }
 
     fn status(&self, status: &Status) -> Result<Response, RequestError> {
         let shared = self.lock();
-        let only = match status.target() {
+        let only = match status.target.as_ref() {
             Some(target) => Some(shared.resolve(std::slice::from_ref(target))?),
             None => None,
         };
         let jobs = shared
             .state
-            .list(status.session())
+            .list(status.session.as_deref())
             .into_iter()
             .filter(|record| only.as_ref().is_none_or(|ids| ids.contains(&record.id())))
             .cloned()
@@ -632,7 +632,7 @@ impl Daemon {
 
     fn show(&self, show: &Show) -> Result<Response, RequestError> {
         let shared = self.lock();
-        let id = shared.resolve_one(show.target())?;
+        let id = shared.resolve_one(&show.target)?;
         let job = shared.records(&[id]).remove(0);
         Ok(Response::Job { job: Box::new(job) })
     }
@@ -640,15 +640,15 @@ impl Daemon {
     fn logs(&self, logs: &Logs) -> Result<Response, RequestError> {
         let path = {
             let shared = self.lock();
-            let id = shared.resolve_one(logs.target())?;
+            let id = shared.resolve_one(&logs.target)?;
             let paths = shared.store.paths();
-            match logs.stream() {
+            match logs.stream {
                 LogStream::Stdout => paths.stdout(id),
                 LogStream::Stderr => paths.stderr(id),
             }
         };
         let (text, next_offset) =
-            read_log(&path, logs.range()).map_err(|error| RequestError::Internal {
+            read_log(&path, logs.range).map_err(|error| RequestError::Internal {
                 message: format!("`{}`: {error}", path.display()),
             })?;
         Ok(Response::Logs { text, next_offset })
@@ -657,7 +657,7 @@ impl Daemon {
     async fn wait(&self, wait: &Wait) -> Result<Response, RequestError> {
         let (ids, receivers) = {
             let mut shared = self.lock();
-            let ids = shared.resolve(wait.targets())?;
+            let ids = shared.resolve(&wait.targets)?;
             let receivers: Vec<_> = ids.iter().map(|id| shared.subscribe(*id)).collect();
             (ids, receivers)
         };
@@ -666,9 +666,9 @@ impl Daemon {
                 let _ = receiver.wait_for(|state| settled(*state)).await;
             }
         };
-        match wait.timeout() {
-            Some(timeout) => {
-                let _ = tokio::time::timeout(timeout, all_final).await;
+        match wait.timeout_ms {
+            Some(ms) => {
+                let _ = tokio::time::timeout(Duration::from_millis(ms), all_final).await;
             }
             None => all_final.await,
         }
@@ -689,7 +689,7 @@ impl Daemon {
     fn cancel(&self, cancel: &Cancel) -> Result<Response, RequestError> {
         let mut shared = self.lock();
         let mut ids = Vec::new();
-        for id in shared.resolve(cancel.targets())? {
+        for id in shared.resolve(&cancel.targets)? {
             if shared.cancel(id, self.config.grace)? {
                 ids.push(id);
             }
@@ -699,7 +699,7 @@ impl Daemon {
 
     fn resubmit(&self, resubmit: &Resubmit) -> Result<Response, RequestError> {
         let mut shared = self.lock();
-        let ids = if resubmit.is_all_stale() {
+        let ids = if resubmit.all_stale {
             shared
                 .state
                 .jobs()
@@ -707,7 +707,7 @@ impl Daemon {
                 .map(|job| job.record().id())
                 .collect()
         } else {
-            shared.resolve(resubmit.targets())?
+            shared.resolve(&resubmit.targets)?
         };
         // Every job is checked before any is queued, so a refusal changes
         // nothing.
@@ -715,7 +715,7 @@ impl Daemon {
             shared.state.check_resubmit(*id)?;
         }
         for id in &ids {
-            shared.state.resubmit(*id, resubmit.env().clone())?;
+            shared.state.resubmit(*id, resubmit.env.clone())?;
             shared.changed(*id);
         }
         drop(shared);
@@ -724,18 +724,15 @@ impl Daemon {
     }
 
     fn clean(&self, clean: &Clean) -> Result<Response, RequestError> {
-        let older_than_ms = clean
-            .older_than_age()
-            .map(|age| u64::try_from(age.as_millis()).unwrap_or(u64::MAX));
         // Forget under the lock, so a job can no longer start or be served,
         // and delete after it, so slow deletes do not hold up other requests.
         let (ids, store) = {
             let mut shared = self.lock();
             let now = now_ms();
-            let ids = if clean.targets().is_empty() {
-                shared.state.finished(older_than_ms, now)
+            let ids = if clean.targets.is_empty() {
+                shared.state.finished(clean.older_than_ms, now)
             } else {
-                let named = shared.resolve(clean.targets())?;
+                let named = shared.resolve(&clean.targets)?;
                 // Every named job must be final, even one too young to go.
                 for id in &named {
                     let state = shared.state.job(*id).map(|job| job.state());
@@ -743,7 +740,7 @@ impl Daemon {
                         return Err(RequestError::NotFinal { id: *id, state });
                     }
                 }
-                let old_enough = shared.state.finished(older_than_ms, now);
+                let old_enough = shared.state.finished(clean.older_than_ms, now);
                 named
                     .into_iter()
                     .filter(|id| old_enough.contains(id))
@@ -772,7 +769,7 @@ impl Daemon {
                 .filter(|job| job.state().holds_reservation())
                 .map(|job| job.record().id())
                 .collect();
-            if !holding.is_empty() && !shutdown.is_forced() {
+            if !holding.is_empty() && !shutdown.force {
                 return Err(RequestError::StillRunning { ids: holding });
             }
             shared.closing = true;

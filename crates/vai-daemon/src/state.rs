@@ -249,14 +249,14 @@ impl State {
     ///
     /// [`StateError::TooLarge`] when it needs more CPUs than the capacity.
     pub fn submit(&mut self, submit: &Submit, now_ms: u64) -> Result<JobId, StateError> {
-        self.check_fits(submit.cpus())?;
+        self.check_fits(submit.cpus)?;
         let id = self.next_id;
         self.next_id = id.next().ok_or(StateError::IdsExhausted)?;
         self.jobs.insert(
             id,
             Job {
                 record: JobRecord::queued(id, submit, now_ms),
-                env: Some(submit.env().clone()),
+                env: Some(submit.env.clone()),
             },
         );
         self.queued.insert(id);
@@ -285,7 +285,7 @@ impl State {
             return Err(StateError::SweepExists(name.clone()));
         }
         for submit in submits {
-            self.check_fits(submit.cpus())?;
+            self.check_fits(submit.cpus)?;
         }
         let mut next = self.next_id;
         let mut ids = Vec::with_capacity(submits.len());
@@ -301,7 +301,7 @@ impl State {
                 *id,
                 Job {
                     record,
-                    env: Some(submit.env().clone()),
+                    env: Some(submit.env.clone()),
                 },
             );
             self.queued.insert(*id);

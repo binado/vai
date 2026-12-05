@@ -9,9 +9,9 @@ use tokio::net::UnixStream;
 use tokio::task::JoinHandle;
 use vai_daemon::{Config, DaemonError, Paths, Store, run};
 use vai_proto::{
-    Argv, Cancel, Exit, Handshake, JobId, JobRecord, JobState, LogRange, LogStream, Logs, Process,
-    Request, RequestError, Response, Resubmit, Show, Shutdown, Status, Submit, SubmitSweep, Target,
-    Threads, Wait,
+    Argv, Argvs, Cancel, Exit, Handshake, JobId, JobRecord, JobState, LogRange, LogStream, Logs,
+    Process, Request, RequestError, Response, Resubmit, Show, Shutdown, Status, Submit,
+    SubmitSweep, Target, Threads, Wait,
 };
 
 struct Daemon {
@@ -71,12 +71,11 @@ impl Daemon {
 
     async fn submit(&self, cpus: u32, words: &[&str]) -> JobId {
         let words = words.iter().map(|word| (*word).to_owned()).collect();
-        let submit = Submit::new(Argv::new(words).unwrap(), PathBuf::from("/"))
-            .with_cpus(NonZeroU32::new(cpus).unwrap())
-            .with_env(BTreeMap::from([(
-                "PATH".to_owned(),
-                std::env::var("PATH").unwrap(),
-            )]));
+        let submit = Submit {
+            cpus: NonZeroU32::new(cpus).unwrap(),
+            env: BTreeMap::from([("PATH".to_owned(), std::env::var("PATH").unwrap())]),
+            ..Submit::new(Argv::new(words).unwrap(), PathBuf::from("/"))
+        };
         match self.request(Request::Submit(submit)).await {
             Response::Submitted { id } => id,
             other => panic!("not submitted: {other:?}"),
@@ -85,13 +84,15 @@ impl Daemon {
 
     async fn submit_env(&self, cpus: u32, threads: Threads) -> JobId {
         let argv = Argv::new(vec!["env".to_owned()]).unwrap();
-        let submit = Submit::new(argv, PathBuf::from("/"))
-            .with_cpus(NonZeroU32::new(cpus).unwrap())
-            .with_threads(threads)
-            .with_env(BTreeMap::from([
+        let submit = Submit {
+            cpus: NonZeroU32::new(cpus).unwrap(),
+            threads,
+            env: BTreeMap::from([
                 ("PATH".to_owned(), std::env::var("PATH").unwrap()),
                 ("OMP_NUM_THREADS".to_owned(), "99".to_owned()),
-            ]));
+            ]),
+            ..Submit::new(argv, PathBuf::from("/"))
+        };
         match self.request(Request::Submit(submit)).await {
             Response::Submitted { id } => id,
             other => panic!("not submitted: {other:?}"),
@@ -99,10 +100,10 @@ impl Daemon {
     }
 
     async fn wait(&self, ids: &[JobId], timeout: Option<Duration>) -> (Vec<JobRecord>, bool) {
-        let mut wait = Wait::new(ids.iter().copied().map(Target::Job).collect());
-        if let Some(timeout) = timeout {
-            wait = wait.with_timeout(timeout);
-        }
+        let wait = Wait {
+            targets: ids.iter().copied().map(Target::Job).collect(),
+            timeout_ms: timeout.map(|timeout| u64::try_from(timeout.as_millis()).unwrap()),
+        };
         match self.request(Request::Wait(wait)).await {
             Response::Waited { jobs, timed_out } => (jobs, timed_out),
             other => panic!("not waited: {other:?}"),
@@ -111,7 +112,9 @@ impl Daemon {
 
     async fn show(&self, id: JobId) -> JobRecord {
         match self
-            .request(Request::Show(Show::new(Target::Job(id))))
+            .request(Request::Show(Show {
+                target: Target::Job(id),
+            }))
             .await
         {
             Response::Job { job } => *job,
@@ -139,7 +142,7 @@ impl Daemon {
     /// Stops the daemon, returning its directory for a look after.
     async fn shut_down(self) -> tempfile::TempDir {
         let response = self
-            .request(Request::Shutdown(Shutdown::new().forced()))
+            .request(Request::Shutdown(Shutdown { force: true }))
             .await;
         assert_eq!(response, Response::ShuttingDown);
         self.task.await.unwrap().unwrap();
@@ -205,7 +208,10 @@ async fn a_job_runs_to_success_with_its_output_in_its_logs() {
     assert!(jobs[0].process().is_some() && jobs[0].ended_ms().is_some());
     assert!(jobs[0].rusage().is_some());
     assert_eq!(daemon.logs(Logs::new(Target::Job(id))).await.0, "out\n");
-    let stderr = Logs::new(Target::Job(id)).with_stream(LogStream::Stderr);
+    let stderr = Logs {
+        stream: LogStream::Stderr,
+        ..Logs::new(Target::Job(id))
+    };
     assert_eq!(daemon.logs(stderr).await.0, "err\n");
     let store = Store::open(daemon.paths.clone()).unwrap();
     assert_eq!(store.read(id).unwrap(), jobs[0], "meta.json is up to date");
@@ -244,7 +250,10 @@ async fn a_failing_or_unstartable_job_fails() {
     assert!(jobs[0].rusage().is_some(), "a failed job was reaped too");
     assert_eq!(jobs[1].state(), JobState::Failed);
     assert_eq!(jobs[1].rusage(), None, "a job that did not start has none");
-    let stderr = Logs::new(Target::Job(missing)).with_stream(LogStream::Stderr);
+    let stderr = Logs {
+        stream: LogStream::Stderr,
+        ..Logs::new(Target::Job(missing))
+    };
     let (text, _) = daemon.logs(stderr).await;
     assert!(text.starts_with("vai: failed to start:"), "{text}");
     daemon.shut_down().await;
@@ -257,7 +266,7 @@ async fn jobs_share_the_cpu_budget() {
     let second = daemon.submit(2, &["true"]).await;
     daemon.until_state(first, JobState::Running).await;
 
-    let Response::Jobs { jobs } = daemon.request(Request::Status(Status::all())).await else {
+    let Response::Jobs { jobs } = daemon.request(Request::Status(Status::default())).await else {
         panic!("no jobs");
     };
     let states: Vec<_> = jobs.iter().map(JobRecord::state).collect();
@@ -271,8 +280,10 @@ async fn jobs_share_the_cpu_budget() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_job_larger_than_the_budget_or_an_unknown_job_is_refused() {
     let daemon = start(2).await;
-    let submit = Submit::new(Argv::new(vec!["true".to_owned()]).unwrap(), "/".into())
-        .with_cpus(NonZeroU32::new(3).unwrap());
+    let submit = Submit {
+        cpus: NonZeroU32::new(3).unwrap(),
+        ..Submit::new(Argv::new(vec!["true".to_owned()]).unwrap(), "/".into())
+    };
     let response = daemon.request(Request::Submit(submit)).await;
     assert_eq!(
         response,
@@ -283,7 +294,9 @@ async fn a_job_larger_than_the_budget_or_an_unknown_job_is_refused() {
         .into()
     );
     let response = daemon
-        .request(Request::Show(Show::new("9".parse().unwrap())))
+        .request(Request::Show(Show {
+            target: "9".parse().unwrap(),
+        }))
         .await;
     assert_eq!(
         response,
@@ -319,7 +332,7 @@ async fn cancelling_kills_the_whole_process_group() {
     assert!(group_exists(pid));
 
     let targets = vec![Target::Job(running), Target::Job(queued)];
-    let response = daemon.request(Request::Cancel(Cancel::new(targets))).await;
+    let response = daemon.request(Request::Cancel(Cancel { targets })).await;
     assert_eq!(
         response,
         Response::Cancelled {
@@ -351,7 +364,10 @@ async fn tail_of_a_log_larger_than_one_chunk_returns_the_last_lines() {
     let id = daemon.submit(1, &["sh", "-c", "seq 1 5000"]).await;
     daemon.wait(&[id], None).await;
     let (text, _) = daemon
-        .logs(Logs::new(Target::Job(id)).with_range(LogRange::Tail(3)))
+        .logs(Logs {
+            range: LogRange::Tail(3),
+            ..Logs::new(Target::Job(id))
+        })
         .await;
     assert_eq!(text, "4998\n4999\n5000\n");
     daemon.shut_down().await;
@@ -364,23 +380,26 @@ async fn logs_are_read_by_tail_or_offset() {
         .submit(1, &["sh", "-c", "printf 'a\\nb\\nc\\n'"])
         .await;
     daemon.wait(&[id], None).await;
-    let logs = || Logs::new(Target::Job(id));
+    let logs = |range| Logs {
+        range,
+        ..Logs::new(Target::Job(id))
+    };
 
-    assert_eq!(daemon.logs(logs()).await, ("a\nb\nc\n".to_owned(), 6));
     assert_eq!(
-        daemon.logs(logs().with_range(LogRange::Tail(2))).await,
+        daemon.logs(logs(LogRange::default())).await,
+        ("a\nb\nc\n".to_owned(), 6)
+    );
+    assert_eq!(
+        daemon.logs(logs(LogRange::Tail(2))).await,
         ("b\nc\n".to_owned(), 6)
     );
+    assert_eq!(daemon.logs(logs(LogRange::Tail(10))).await.0, "a\nb\nc\n");
     assert_eq!(
-        daemon.logs(logs().with_range(LogRange::Tail(10))).await.0,
-        "a\nb\nc\n"
-    );
-    assert_eq!(
-        daemon.logs(logs().with_range(LogRange::Offset(4))).await,
+        daemon.logs(logs(LogRange::Offset(4))).await,
         ("c\n".to_owned(), 6)
     );
     assert_eq!(
-        daemon.logs(logs().with_range(LogRange::Offset(6))).await,
+        daemon.logs(logs(LogRange::Offset(6))).await,
         (String::new(), 6)
     );
     daemon.shut_down().await;
@@ -397,7 +416,9 @@ async fn a_cancelled_job_holds_its_cpus_until_its_whole_group_is_gone() {
     until("the child to ignore SIGTERM", || ready.exists()).await;
     let pid = daemon.show(id).await.process().unwrap().pid();
     daemon
-        .request(Request::Cancel(Cancel::new(vec![Target::Job(id)])))
+        .request(Request::Cancel(Cancel {
+            targets: vec![Target::Job(id)],
+        }))
         .await;
 
     let (jobs, timed_out) = daemon.wait(&[id], Some(Duration::from_millis(200))).await;
@@ -434,7 +455,7 @@ async fn shutdown_is_refused_while_jobs_run_unless_forced() {
     let id = daemon.submit(1, &["sleep", "30"]).await;
     daemon.until_state(id, JobState::Running).await;
 
-    let response = daemon.request(Request::Shutdown(Shutdown::new())).await;
+    let response = daemon.request(Request::Shutdown(Shutdown::default())).await;
     assert_eq!(
         response,
         RequestError::StillRunning { ids: vec![id] }.into()
@@ -468,7 +489,10 @@ async fn a_restarted_daemon_orphans_live_jobs_and_stales_queued_ones() {
     leader.wait().unwrap();
     assert!(group_exists(pid));
     let argv = Argv::new(vec!["true".to_owned()]).unwrap();
-    let submit = Submit::new(argv, "/".into()).with_cpus(NonZeroU32::new(2).unwrap());
+    let submit = Submit {
+        cpus: NonZeroU32::new(2).unwrap(),
+        ..Submit::new(argv, "/".into())
+    };
     let mut orphan = JobRecord::queued(JobId::new(1), &submit, 0);
     orphan.mark_running().unwrap();
     orphan
@@ -494,7 +518,10 @@ async fn a_restarted_daemon_orphans_live_jobs_and_stales_queued_ones() {
     assert!(!group_exists(pid), "lost only once the whole group ended");
     assert_eq!(jobs[1].state(), JobState::Succeeded);
 
-    let resubmit = Resubmit::all_stale(BTreeMap::new());
+    let resubmit = Resubmit {
+        all_stale: true,
+        ..Resubmit::default()
+    };
     let response = daemon.request(Request::Resubmit(resubmit)).await;
     assert_eq!(
         response,
@@ -505,10 +532,10 @@ async fn a_restarted_daemon_orphans_live_jobs_and_stales_queued_ones() {
     let (jobs, _) = daemon.wait(&[JobId::new(2)], None).await;
     assert_eq!(jobs[0].state(), JobState::Succeeded);
     let response = daemon
-        .request(Request::Resubmit(Resubmit::new(
-            vec![Target::Job(fresh)],
-            BTreeMap::new(),
-        )))
+        .request(Request::Resubmit(Resubmit {
+            targets: vec![Target::Job(fresh)],
+            ..Resubmit::default()
+        }))
         .await;
     assert_eq!(
         response,
@@ -523,7 +550,10 @@ async fn a_restarted_daemon_orphans_live_jobs_and_stales_queued_ones() {
 
 fn stale_job(store: &Store, id: u64, cpus: u32) {
     let argv = Argv::new(vec!["true".to_owned()]).unwrap();
-    let submit = Submit::new(argv, "/".into()).with_cpus(NonZeroU32::new(cpus).unwrap());
+    let submit = Submit {
+        cpus: NonZeroU32::new(cpus).unwrap(),
+        ..Submit::new(argv, "/".into())
+    };
     let mut record = JobRecord::queued(JobId::new(id), &submit, 0);
     record.mark_stale().unwrap();
     store.write(&record).unwrap();
@@ -554,7 +584,10 @@ async fn a_resubmit_that_cannot_queue_every_job_queues_none() {
     let daemon = start_in(dir, paths, 1).await;
 
     let response = daemon
-        .request(Request::Resubmit(Resubmit::all_stale(BTreeMap::new())))
+        .request(Request::Resubmit(Resubmit {
+            all_stale: true,
+            ..Resubmit::default()
+        }))
         .await;
 
     assert_eq!(
@@ -588,10 +621,10 @@ async fn a_submission_that_cannot_be_stored_is_refused_and_never_runs() {
         marker.to_str().unwrap().to_owned(),
     ])
     .unwrap();
-    let submit = Submit::new(argv, "/".into()).with_env(BTreeMap::from([(
-        "PATH".to_owned(),
-        std::env::var("PATH").unwrap(),
-    )]));
+    let submit = Submit {
+        env: BTreeMap::from([("PATH".to_owned(), std::env::var("PATH").unwrap())]),
+        ..Submit::new(argv, "/".into())
+    };
 
     let response = daemon.request(Request::Submit(submit)).await;
 
@@ -604,7 +637,7 @@ async fn a_submission_that_cannot_be_stored_is_refused_and_never_runs() {
         ),
         "{response:?}"
     );
-    let Response::Jobs { jobs } = daemon.request(Request::Status(Status::all())).await else {
+    let Response::Jobs { jobs } = daemon.request(Request::Status(Status::default())).await else {
         panic!("no jobs");
     };
     assert!(jobs.is_empty(), "{jobs:?}");
@@ -625,12 +658,17 @@ async fn a_job_whose_record_cannot_be_written_before_it_starts_fails_without_run
     std::fs::create_dir(&meta).unwrap();
 
     daemon
-        .request(Request::Cancel(Cancel::new(vec![Target::Job(blocker)])))
+        .request(Request::Cancel(Cancel {
+            targets: vec![Target::Job(blocker)],
+        }))
         .await;
     let (jobs, _) = daemon.wait(&[victim], None).await;
 
     assert_eq!(jobs[0].state(), JobState::Failed);
-    let stderr = Logs::new(Target::Job(victim)).with_stream(LogStream::Stderr);
+    let stderr = Logs {
+        stream: LogStream::Stderr,
+        ..Logs::new(Target::Job(victim))
+    };
     let (text, _) = daemon.logs(stderr).await;
     assert!(text.starts_with("vai: failed to start:"), "{text}");
     let _dir = daemon.shut_down().await;
@@ -673,7 +711,9 @@ async fn a_queued_job_has_set_no_variables() {
     assert_eq!(job.state(), JobState::Queued);
     assert!(job.env_set().is_empty());
     daemon
-        .request(Request::Cancel(Cancel::new(vec![Target::Job(running)])))
+        .request(Request::Cancel(Cancel {
+            targets: vec![Target::Job(running)],
+        }))
         .await;
     daemon.shut_down().await;
 }
@@ -688,14 +728,17 @@ async fn a_sweep_that_cannot_be_stored_leaves_nothing_on_disk() {
     std::fs::write(&blocker, "").unwrap();
     let sweep = |name: &str| {
         let argvs = vec![Argv::new(vec!["true".to_owned()]).unwrap(); 2];
-        Request::SubmitSweep(
-            SubmitSweep::new(name.parse().unwrap(), argvs, PathBuf::from("/"))
-                .unwrap()
-                .with_env(BTreeMap::from([(
-                    "PATH".to_owned(),
-                    std::env::var("PATH").unwrap(),
-                )])),
-        )
+        Request::SubmitSweep(SubmitSweep {
+            name: name.parse().unwrap(),
+            argvs: Argvs::new(argvs).unwrap(),
+            cwd: PathBuf::from("/"),
+            env: BTreeMap::from([("PATH".to_owned(), std::env::var("PATH").unwrap())]),
+            cpus: NonZeroU32::MIN,
+            threads: Threads::Auto,
+            label: None,
+            session: None,
+            provenance: None,
+        })
     };
 
     let response = daemon.request(sweep("grid")).await;
