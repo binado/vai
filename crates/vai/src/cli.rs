@@ -222,8 +222,8 @@ pub mod jobs {
         #[arg(long)]
         pub all: bool,
 
-        /// The caller's session; without one, every job is listed.
-        #[arg(long, value_name = "ID", env = "VAI_SESSION", conflicts_with = "all")]
+        /// The caller's session; without one, or with `--all`, every job is listed.
+        #[arg(long, value_name = "ID", env = "VAI_SESSION")]
         pub session: Option<String>,
 
         /// Print JSON.

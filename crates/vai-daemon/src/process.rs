@@ -58,15 +58,12 @@ pub(crate) fn exit(status: ExitStatus) -> Option<Exit> {
         .or_else(|| status.signal().map(Exit::Signal))
 }
 
-/// Whether `process` still runs as the job that recorded it: its group
-/// exists, and its leader started when it was recorded, unless either start
-/// time is unknown.
+/// Whether `process` still runs as the job that recorded it. The kernel does
+/// not reuse a pid while it names a live group, so a group that exists is the
+/// job's, even after its leader was reaped and the leader's pid taken by
+/// another process.
 pub(crate) fn alive(process: &Process) -> bool {
     group_exists(process.pid())
-        && match (process.start_time(), start_time(process.pid())) {
-            (Some(recorded), Some(now)) => recorded == now,
-            _ => true,
-        }
 }
 
 /// Whether any process of group `pgid` is left.

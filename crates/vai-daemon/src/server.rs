@@ -826,29 +826,50 @@ fn read_log(path: &Path, range: LogRange) -> io::Result<(String, u64)> {
         }
         Err(error) => return Err(error),
     };
-    let mut bytes = Vec::new();
+    let end = file.metadata()?.len();
     let start = match range {
         LogRange::Offset(offset) => offset,
-        LogRange::Tail(_) => 0,
+        LogRange::Tail(lines) => tail_start(&mut file, end, lines)?,
     };
     file.seek(SeekFrom::Start(start))?;
-    file.read_to_end(&mut bytes)?;
+    let mut bytes = Vec::new();
+    file.take(end.saturating_sub(start))
+        .read_to_end(&mut bytes)?;
     let next = start + bytes.len() as u64;
-    if let LogRange::Tail(lines) = range {
-        let body = bytes.strip_suffix(b"\n").unwrap_or(&bytes);
-        let cut = body
-            .iter()
-            .enumerate()
-            .rev()
-            .filter(|(_, byte)| **byte == b'\n')
-            .nth(
-                usize::try_from(lines)
-                    .unwrap_or(usize::MAX)
-                    .saturating_sub(1),
-            )
-            .map_or(0, |(index, _)| index + 1);
-        let cut = if lines == 0 { bytes.len() } else { cut };
-        bytes.drain(..cut);
-    }
     Ok((String::from_utf8_lossy(&bytes).into_owned(), next))
+}
+
+/// The offset where the last `lines` lines of `file`, of length `end`, begin.
+/// Reads backwards in chunks, so a large log is never loaded whole.
+fn tail_start(file: &mut File, end: u64, lines: u64) -> io::Result<u64> {
+    const CHUNK: u64 = 8192;
+    if lines == 0 {
+        return Ok(end);
+    }
+    let mut remaining = lines;
+    let mut position = end;
+    let mut buffer = vec![0; usize::try_from(CHUNK).unwrap_or(8192)];
+    // The final newline ends the last line; it does not start another.
+    let mut skip_final = true;
+    while position > 0 {
+        let size = position.min(CHUNK);
+        position -= size;
+        let chunk = &mut buffer[..usize::try_from(size).unwrap_or(8192)];
+        file.seek(SeekFrom::Start(position))?;
+        file.read_exact(chunk)?;
+        for (index, byte) in chunk.iter().enumerate().rev() {
+            if *byte != b'\n' {
+                skip_final = false;
+                continue;
+            }
+            if std::mem::take(&mut skip_final) {
+                continue;
+            }
+            remaining -= 1;
+            if remaining == 0 {
+                return Ok(position + index as u64 + 1);
+            }
+        }
+    }
+    Ok(0)
 }

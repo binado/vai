@@ -304,6 +304,18 @@ async fn cancelling_kills_the_whole_process_group() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn tail_of_a_log_larger_than_one_chunk_returns_the_last_lines() {
+    let daemon = start(1).await;
+    let id = daemon.submit(1, &["sh", "-c", "seq 1 5000"]).await;
+    daemon.wait(&[id], None).await;
+    let (text, _) = daemon
+        .logs(Logs::new(Target::Job(id)).with_range(LogRange::Tail(3)))
+        .await;
+    assert_eq!(text, "4998\n4999\n5000\n");
+    daemon.shut_down().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn logs_are_read_by_tail_or_offset() {
     let daemon = start(1).await;
     let id = daemon

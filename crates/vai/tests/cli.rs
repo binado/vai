@@ -334,7 +334,6 @@ fn daemon_subcommand_arguments_are_checked() {
         &["cancel"],
         &["daemon", "launch"],
         &["daemon", "--cpus", "0"],
-        &["ps", "--all", "--session", "a"],
     ] {
         assert_eq!(
             output(bare(arguments), "").status.code(),
