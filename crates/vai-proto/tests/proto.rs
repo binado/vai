@@ -6,8 +6,8 @@ use std::time::Duration;
 use serde_json::json;
 use vai_proto::{
     Argv, Cancel, Exit, Handshake, JobId, JobRecord, JobState, LogRange, LogStream, Logs,
-    ParseError, Process, Request, RequestError, Response, Resubmit, Show, Shutdown, Status, Submit,
-    SweepName, Target, Threads, Wait,
+    ParseError, Pause, Process, Request, RequestError, Response, Resubmit, Resume, Show, Shutdown,
+    Status, Submit, SweepName, Target, Threads, Wait,
 };
 
 fn argv(words: &[&str]) -> Argv {
@@ -232,6 +232,20 @@ fn status_wait_and_cancel_round_trip() {
 }
 
 #[test]
+fn pause_and_resume_round_trip() {
+    let targets = vec![Target::Job(JobId::new(3)), "grid".parse().unwrap()];
+
+    let value = round_trip(&Request::Pause(Pause::new(targets.clone())));
+    assert_eq!(value["type"], "pause");
+    assert_eq!(value["targets"], json!(["3", "grid"]));
+
+    let value = round_trip(&Request::Resume(Resume::new(targets.clone())));
+    assert_eq!(value["type"], "resume");
+    assert_eq!(Resume::new(targets.clone()).targets(), targets);
+    assert_eq!(Pause::new(targets.clone()).targets(), targets);
+}
+
+#[test]
 fn resubmit_show_logs_and_shutdown_round_trip() {
     let env = BTreeMap::from([("PATH".to_owned(), "/bin".to_owned())]);
     let target = Target::Job(JobId::new(3));
@@ -351,6 +365,8 @@ fn responses_round_trip() {
     });
     assert_eq!(value["timed_out"], true);
     response_round_trip(&Response::Cancelled { ids: vec![id] });
+    response_round_trip(&Response::Paused { ids: vec![id] });
+    response_round_trip(&Response::Resumed { ids: vec![id] });
     response_round_trip(&Response::Resubmitted { ids: vec![id] });
     response_round_trip(&Response::ShuttingDown);
 }
