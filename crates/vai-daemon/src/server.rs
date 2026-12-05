@@ -27,7 +27,7 @@ use crate::environment::job_env;
 use crate::git;
 use crate::process::{self, GRACE};
 use crate::state::Cancellation;
-use crate::{End, Paths, State, StateError, Store, StoreError, schedule, watch as orphan};
+use crate::{End, Job, Paths, State, StateError, Store, StoreError, schedule, watch as orphan};
 
 /// How the daemon runs.
 #[derive(Clone, Debug)]
@@ -426,14 +426,18 @@ impl Shared {
                 self.changed(id);
                 Ok(true)
             }
-            Cancellation::Signal(process) => {
+            // Started, but its checkout is still being read: there is no
+            // process to wait for.
+            Cancellation::Signal(None) => {
+                self.end(id, End::Cancelled, None, None);
+                Ok(true)
+            }
+            Cancellation::Signal(Some(process)) => {
                 self.cancelling.insert(id);
-                if let Some(process) = process {
-                    spawn_watched(
-                        format!("the termination of job {id}"),
-                        process::terminate(process.pid(), grace),
-                    );
-                }
+                spawn_watched(
+                    format!("the termination of job {id}"),
+                    process::terminate(process.pid(), grace),
+                );
                 Ok(true)
             }
         }
@@ -754,6 +758,9 @@ impl Daemon {
                 ids.push(id);
             }
         }
+        drop(shared);
+        // A job cancelled before its process existed freed its CPUs.
+        self.wake.notify_one();
         Ok(Response::Cancelled { ids })
     }
 
@@ -897,7 +904,7 @@ impl Daemon {
                 () = self.wake.notified() => {}
                 () = self.stopped() => return Ok(()),
             }
-            let (children, failed) = self.start_jobs().await;
+            let (children, failed) = self.start_jobs();
             for (id, child) in children {
                 self.spawn_job_task(id, "supervisor", self.clone().supervise(id, child));
             }
@@ -912,67 +919,69 @@ impl Daemon {
     /// frees its CPUs for another pass.
     ///
     /// A job with a checkout at submission has `HEAD` and the dirty flag read
-    /// again before it is spawned. `git status` can take seconds, so that
-    /// runs on a blocking thread with the lock released; a job cancelled
-    /// meanwhile is ended as cancelled and never spawned.
-    async fn start_jobs(&self) -> (Vec<(JobId, Child)>, bool) {
+    /// again before it is spawned. `git status` can take seconds, so each such
+    /// job gets its own task (`start_checked`) and the pass does not wait: the
+    /// other jobs, cancellations and a stop go on meanwhile.
+    fn start_jobs(self: &Arc<Self>) -> (Vec<(JobId, Child)>, bool) {
+        let mut shared = self.lock();
         let mut children = Vec::new();
         let mut failed = false;
-        let mut checks = Vec::new();
-        {
-            let mut shared = self.lock();
-            if shared.closing {
-                return (children, failed);
-            }
-            for start in schedule(&mut shared.state) {
-                let id = start.id();
-                // The record says running before the process exists, so a crash
-                // in between restores the job as lost, never as queued.
-                if let Err(error) = shared.persist(id) {
-                    eprintln!("vai: job {id} failed to start: {error}");
-                    note_spawn_failure(&shared.store.paths().stderr(id), &error);
-                    shared.end(id, End::Failed, None, None);
-                    failed = true;
-                    continue;
-                }
-                match shared.pending_check(id) {
-                    Some(check) => checks.push(check),
-                    None => failed |= !shared.spawn(id, &mut children),
-                }
-            }
-        }
-        if checks.is_empty() {
+        if shared.closing {
             return (children, failed);
         }
-        let ids: Vec<JobId> = checks.iter().map(|check| check.id).collect();
-        let check = tokio::task::spawn_blocking(move || {
-            checks.iter().map(Check::changed).collect::<Vec<_>>()
-        });
-        // A stop does not wait for a slow git: the jobs that were not spawned
-        // yet end as cancelled instead.
-        let changed = tokio::select! {
-            changed = check => Some(
-                // The check could not run: nothing says the checkout is the same.
-                changed.unwrap_or_else(|_| vec![true; ids.len()]),
-            ),
-            () = self.stopped() => None,
-        };
-        let mut shared = self.lock();
-        let stopping = changed.is_none() || *self.stop.borrow();
-        let changed = changed.unwrap_or_default();
-        for (index, id) in ids.into_iter().enumerate() {
-            if stopping || shared.cancelling.contains(&id) {
-                shared.end(id, End::Cancelled, None, None);
+        for start in schedule(&mut shared.state) {
+            let id = start.id();
+            // The record says running before the process exists, so a crash
+            // in between restores the job as lost, never as queued.
+            if let Err(error) = shared.persist(id) {
+                eprintln!("vai: job {id} failed to start: {error}");
+                note_spawn_failure(&shared.store.paths().stderr(id), &error);
+                shared.end(id, End::Failed, None, None);
                 failed = true;
                 continue;
             }
-            let changed = changed[index];
-            if let Err(error) = shared.state.checkout_checked(id, changed) {
-                eprintln!("vai: {error}");
+            match shared.pending_check(id) {
+                Some(check) => {
+                    self.spawn_job_task(id, "checkout check", self.clone().start_checked(check));
+                }
+                None => failed |= !shared.spawn(id, &mut children),
             }
-            failed |= !shared.spawn(id, &mut children);
         }
         (children, failed)
+    }
+
+    /// Reads the checkout of a started job that has no process yet, records
+    /// whether it changed since submission, and spawns the job. A job that
+    /// was cancelled meanwhile (it is already final) is left alone; one whose
+    /// daemon is stopping ends as cancelled without waiting for git.
+    async fn start_checked(self: Arc<Self>, check: Check) {
+        let id = check.id;
+        let blocking = tokio::task::spawn_blocking(move || check.changed());
+        let changed = tokio::select! {
+            // The check could not run: nothing says the checkout is the same.
+            changed = blocking => Some(changed.unwrap_or(true)),
+            () = self.stopped() => None,
+        };
+        let mut children = Vec::new();
+        {
+            let mut shared = self.lock();
+            if shared.state.job(id).map(Job::state) != Some(JobState::Running) {
+                return;
+            }
+            match changed {
+                Some(changed) if !*self.stop.borrow() => {
+                    if let Err(error) = shared.state.checkout_checked(id, changed) {
+                        eprintln!("vai: {error}");
+                    }
+                    shared.spawn(id, &mut children);
+                }
+                _ => shared.end(id, End::Cancelled, None, None),
+            }
+        }
+        for (id, child) in children {
+            self.spawn_job_task(id, "supervisor", self.clone().supervise(id, child));
+        }
+        self.wake.notify_one();
     }
 
     async fn supervise(self: Arc<Self>, id: JobId, child: Child) {

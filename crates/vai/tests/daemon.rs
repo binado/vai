@@ -14,13 +14,15 @@ use tempfile::TempDir;
 /// stops the daemon and its jobs.
 struct Home {
     dir: TempDir,
+    /// A directory searched before `PATH`.
+    shim: Option<PathBuf>,
 }
 
 impl Home {
     fn new() -> Self {
         // Short, so the socket path fits in `sun_path`.
         let dir = tempfile::Builder::new().tempdir_in("/tmp").unwrap();
-        Self { dir }
+        Self { dir, shim: None }
     }
 
     fn state(&self) -> PathBuf {
@@ -35,6 +37,11 @@ impl Home {
             .env("VAI_CPUS", "4")
             .env_remove("VAI_SESSION")
             .stdin(Stdio::null());
+        if let Some(shim) = &self.shim {
+            let path = std::env::var_os("PATH").unwrap_or_default();
+            let paths = std::iter::once(shim.clone()).chain(std::env::split_paths(&path));
+            command.env("PATH", std::env::join_paths(paths).unwrap());
+        }
         command
     }
 
@@ -1086,4 +1093,51 @@ fn a_status_that_fails_at_start_counts_as_changed_even_when_dirty_before() {
         true
     );
     assert_eq!(record["checkout_changed_before_start"], true);
+}
+
+/// A home whose `git` hangs for 30 s while the file `hang` exists.
+fn home_with_hanging_git() -> (Home, PathBuf) {
+    use std::os::unix::fs::PermissionsExt;
+
+    let mut home = Home::new();
+    let real = Command::new("sh")
+        .args(["-c", "command -v git"])
+        .output()
+        .unwrap()
+        .stdout;
+    let real = String::from_utf8(real).unwrap().trim().to_owned();
+    let hang = home.dir.path().join("hang");
+    let bin = home.dir.path().join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    let script = format!(
+        "#!/bin/sh\nif [ -e {} ]; then sleep 30; fi\nexec {real} \"$@\"\n",
+        hang.display()
+    );
+    std::fs::write(bin.join("git"), script).unwrap();
+    std::fs::set_permissions(bin.join("git"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    home.shim = Some(bin);
+    (home, hang)
+}
+
+#[test]
+fn a_job_cancelled_while_its_checkout_is_read_is_not_spawned() {
+    let repo = repository();
+    let (home, hang) = home_with_hanging_git();
+    let (id, release) = queue_behind_holder(&home, repo.path());
+    std::fs::write(hang, "").unwrap();
+    std::fs::write(release, "").unwrap();
+    // Running, with git hanging: no process yet.
+    home.until("the job to start", || {
+        home.state_of(id.parse().unwrap()) == "running"
+    });
+    home.ok(&["cancel", &id]);
+    let record = home.json(&["show", &id]);
+    assert_eq!(record["state"], "cancelled");
+    assert_eq!(record.get("process"), None);
+    assert_eq!(record.get("checkout_changed_before_start"), None);
+
+    // Its CPUs are free again, and the daemon stops without waiting for git.
+    std::fs::remove_file(home.dir.path().join("hang")).unwrap();
+    let next = home.submit(&["--cpus", "4", "--", "true"]);
+    home.ok(&["wait", &next.to_string()]);
 }
