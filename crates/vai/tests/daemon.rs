@@ -1141,3 +1141,30 @@ fn a_job_cancelled_while_its_checkout_is_read_is_not_spawned() {
     let next = home.submit(&["--cpus", "4", "--", "true"]);
     home.ok(&["wait", &next.to_string()]);
 }
+
+#[test]
+fn stopping_the_daemon_while_a_checkout_is_read_cancels_the_job() {
+    let repo = repository();
+    let (home, hang) = home_with_hanging_git();
+    let (id, release) = queue_behind_holder(&home, repo.path());
+    std::fs::write(&hang, "").unwrap();
+    std::fs::write(release, "").unwrap();
+    home.until("the job to start", || {
+        home.state_of(id.parse().unwrap()) == "running"
+    });
+
+    let lock = std::fs::read_to_string(home.state().join("daemon.lock")).unwrap();
+    assert!(
+        Command::new("kill")
+            .args(["-TERM", lock.trim()])
+            .status()
+            .unwrap()
+            .success()
+    );
+    home.until("the daemon to stop", || {
+        !home.vai(&["daemon", "status"]).status.success()
+    });
+    std::fs::remove_file(hang).unwrap();
+    // The next client starts a new daemon, which reads the record back.
+    assert_eq!(home.state_of(id.parse().unwrap()), "cancelled");
+}

@@ -206,6 +206,7 @@ pub async fn run(paths: Paths, config: Config) -> Result<(), DaemonError> {
             store,
             watches: HashMap::new(),
             cancelling: BTreeSet::new(),
+            checking: BTreeSet::new(),
             closing: false,
         }),
         wake: Notify::new(),
@@ -344,6 +345,8 @@ struct Shared {
     store: Store,
     watches: HashMap<JobId, watch::Sender<JobState>>,
     cancelling: BTreeSet<JobId>,
+    /// Started jobs whose checkout is being read: they have no process yet.
+    checking: BTreeSet<JobId>,
     /// Set by a shutdown: nothing starts any more.
     closing: bool,
 }
@@ -429,6 +432,7 @@ impl Shared {
             // Started, but its checkout is still being read: there is no
             // process to wait for.
             Cancellation::Signal(None) => {
+                self.checking.remove(&id);
                 self.end(id, End::Cancelled, None, None);
                 Ok(true)
             }
@@ -454,6 +458,14 @@ impl Shared {
             commit: git.commit().to_owned(),
             dirty: git.is_dirty(),
         })
+    }
+
+    /// Ends the jobs whose checkout is still being read as cancelled: they
+    /// have no process, and the daemon is stopping.
+    fn cancel_checking(&mut self) {
+        for id in std::mem::take(&mut self.checking) {
+            self.end(id, End::Cancelled, None, None);
+        }
     }
 
     /// Spawns the running job `id`, pushing its child on `children`. When it
@@ -942,6 +954,7 @@ impl Daemon {
             }
             match shared.pending_check(id) {
                 Some(check) => {
+                    shared.checking.insert(id);
                     self.spawn_job_task(id, "checkout check", self.clone().start_checked(check));
                 }
                 None => failed |= !shared.spawn(id, &mut children),
@@ -965,6 +978,7 @@ impl Daemon {
         let mut children = Vec::new();
         {
             let mut shared = self.lock();
+            shared.checking.remove(&id);
             if shared.state.job(id).map(Job::state) != Some(JobState::Running) {
                 return;
             }
@@ -1025,6 +1039,9 @@ impl Daemon {
             () = self.stopped() => return Ok(()),
         }
         eprintln!("vai: stopping; running jobs keep running");
+        // Before the daemon can return: a task that is still waiting on git
+        // would otherwise be dropped with its job recorded as running.
+        self.lock().cancel_checking();
         self.stop.send_replace(true);
         Ok(())
     }
