@@ -330,13 +330,13 @@ fn a_stale_job_is_queued_again_with_its_new_environment() {
     let id = JobId::new(1);
     let env = BTreeMap::from([("B".to_owned(), "2".to_owned())]);
 
-    state.resubmit(id, env.clone()).unwrap();
+    state.resubmit(id, env.clone(), None).unwrap();
 
     assert_eq!(job_state(&state, id), JobState::Queued);
     assert_eq!(state.job(id).unwrap().env(), Some(&env));
     assert_eq!(started(&mut state), [1]);
     assert_eq!(
-        state.resubmit(id, env),
+        state.resubmit(id, env, None),
         Err(StateError::NotStale {
             id,
             state: JobState::Running
@@ -349,7 +349,7 @@ fn a_stale_job_larger_than_a_shrunk_budget_cannot_be_resubmitted() {
     let records = [record(1, 8, JobState::Queued, None)];
     let (mut state, _) = State::restore(cpus(4), records, JobId::new(2), 0, |_| true);
     assert_eq!(
-        state.resubmit(JobId::new(1), BTreeMap::new()),
+        state.resubmit(JobId::new(1), BTreeMap::new(), None),
         Err(StateError::TooLarge {
             cpus: cpus(8),
             capacity: cpus(4)

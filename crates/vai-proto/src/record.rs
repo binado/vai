@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::{Argv, JobId, JobState, ParseError, Submit, Threads};
+use crate::{Argv, JobId, JobState, ParseError, Provenance, Submit, Threads};
 
 /// Everything recorded about a job: its `meta.json` on disk, and what the
 /// daemon answers about it. Times are milliseconds since the Unix epoch.
@@ -26,6 +26,8 @@ pub struct JobRecord {
     label: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     session: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    provenance: Option<Box<Provenance>>,
     state: JobState,
     submitted_ms: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -49,6 +51,7 @@ impl JobRecord {
             threads: submit.threads(),
             label: submit.label().map(str::to_owned),
             session: submit.session().map(str::to_owned),
+            provenance: submit.provenance().cloned().map(Box::new),
             state: JobState::Queued,
             submitted_ms,
             started_ms: None,
@@ -91,6 +94,12 @@ impl JobRecord {
     /// The session that submitted it.
     pub fn session(&self) -> Option<&str> {
         self.session.as_deref()
+    }
+
+    /// Where it came from: its environment (values outside the allowlist as
+    /// hashes) and its checkout at submission.
+    pub fn provenance(&self) -> Option<&Provenance> {
+        self.provenance.as_deref()
     }
 
     /// Where it is in its life.
@@ -172,13 +181,19 @@ impl JobRecord {
         Ok(())
     }
 
-    /// Queues a stale job again.
+    /// Queues a stale job again. `resubmitted` is what the client captured
+    /// of the new environment; the record keeps the provenance of the
+    /// submission and notes which hashed variables changed since.
     ///
     /// # Errors
     ///
     /// [`TransitionError`] unless it is stale.
-    pub fn requeue(&mut self) -> Result<(), TransitionError> {
+    pub fn requeue(&mut self, resubmitted: Option<&Provenance>) -> Result<(), TransitionError> {
         self.allow(JobState::Queued, &[JobState::Stale])?;
+        if let (Some(provenance), Some(resubmitted)) = (self.provenance.as_deref_mut(), resubmitted)
+        {
+            provenance.resubmitted(resubmitted.env());
+        }
         self.state = JobState::Queued;
         Ok(())
     }
@@ -315,6 +330,8 @@ struct RawRecord {
     label: Option<String>,
     #[serde(default)]
     session: Option<String>,
+    #[serde(default)]
+    provenance: Option<Box<Provenance>>,
     state: JobState,
     submitted_ms: u64,
     #[serde(default)]
@@ -339,6 +356,7 @@ impl TryFrom<RawRecord> for JobRecord {
             threads: raw.threads,
             label: raw.label,
             session: raw.session,
+            provenance: raw.provenance,
             state: raw.state,
             submitted_ms: raw.submitted_ms,
             started_ms: raw.started_ms,

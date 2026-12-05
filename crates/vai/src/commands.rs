@@ -9,14 +9,15 @@ use std::time::{Duration, Instant};
 use serde_json::json;
 use vai_daemon::{Config, DaemonError, Paths, serve, signal_stop};
 use vai_proto::{
-    Argv, Cancel, JobRecord, JobState, LogRange, LogStream, Logs, Request, Response, Resubmit,
-    Show, Shutdown, Status, Submit, Target, Wait,
+    Argv, Cancel, JobRecord, JobState, LogRange, LogStream, Logs, Provenance, Request, Response,
+    Resubmit, Show, Shutdown, Status, Submit, Target, Wait,
 };
 
 use crate::cli::jobs;
 use crate::client::{self, Client};
 use crate::error::Error;
 use crate::execute::Exit;
+use crate::provenance;
 use crate::style;
 
 /// How often `logs --follow` looks for new output.
@@ -62,8 +63,10 @@ pub fn submit(args: &jobs::Submit) -> Result<Exit, Error> {
     }
     let argv = Argv::new(args.argv.clone())?;
     let cwd = std::env::current_dir().map_err(Error::CurrentDir)?;
-    let mut submit = Submit::new(argv, cwd)
-        .with_env(environment())
+    let env = environment();
+    let mut submit = Submit::new(argv, cwd.clone())
+        .with_provenance(provenance::capture(&cwd, &env))
+        .with_env(env)
         .with_cpus(args.cpus)
         .with_threads(args.threads);
     if let Some(label) = &args.label {
@@ -311,11 +314,14 @@ pub fn cancel(args: &jobs::Targets) -> Result<Exit, Error> {
 }
 
 pub fn resubmit(args: &jobs::Resubmit) -> Result<Exit, Error> {
+    let env = environment();
+    let provenance = Provenance::new(provenance::environment(&env));
     let request = if args.stale {
-        Resubmit::all_stale(environment())
+        Resubmit::all_stale(env)
     } else {
-        Resubmit::new(args.targets.clone(), environment())
-    };
+        Resubmit::new(args.targets.clone(), env)
+    }
+    .with_provenance(provenance);
     let mut client = Client::connect_or_start(&paths()?)?;
     match client.request(&Request::Resubmit(request))? {
         Response::Resubmitted { ids } => print_ids(&ids),

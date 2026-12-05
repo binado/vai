@@ -21,9 +21,15 @@ modules are private.
   `Response::Error` into `Error::Refused`, and a closed connection into
   `Error::DaemonGone`.
 - **`commands`** — one function per daemon subcommand. `submit` and `resubmit`
-  capture the UTF-8 environment and the current directory. `wait` reconnects and
+  capture the UTF-8 environment and the current directory, and `submit` its provenance. `wait` reconnects and
   resends with the remaining timeout on `DaemonGone`; `logs --follow` asks the
   daemon for the job's state and reads the log file itself every 200 ms.
+- **`provenance`** — `capture` builds the `Provenance` of a submission: the allowlist
+  (names, prefixes, and `VAI_ENV_ALLOW`) decides which values are kept in full and
+  which are SHA-256 hashed, and `git` runs as a subprocess in the cwd (`rev-parse HEAD`,
+  `status --porcelain --untracked-files=no`, `diff HEAD` capped at 1 MiB). Not a
+  repository, no commit or no `git`: no checkout, no error. `resubmit` sends only the
+  environment part.
 - **`input`** — `parse`: JSON Lines → `Vec<Command>`. Every line is parsed before any
   command is returned. Each line that is not blank (only ASCII whitespace) must be a
   JSON array of strings with at least one element; each argument is also checked with

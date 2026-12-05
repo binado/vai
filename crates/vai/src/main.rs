@@ -4,6 +4,7 @@ mod commands;
 mod error;
 mod execute;
 mod input;
+mod provenance;
 mod style;
 mod ui;
 
