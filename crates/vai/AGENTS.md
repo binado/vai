@@ -24,6 +24,12 @@ modules are private.
   capture the UTF-8 environment and the current directory. `wait` reconnects and
   resends with the remaining timeout on `DaemonGone`; `logs --follow` asks the
   daemon for the job's state and reads the log file itself every 200 ms.
+- **`mcp`** — `vai mcp`: a hand-written, blocking JSON-RPC server over stdio (one
+  message per line), not `rmcp`, which would bring tokio into a client that is
+  otherwise synchronous. It creates a session id (`mcp-<ms hex>-<pid>`), tags every
+  submit with it and filters `status` by it. Each tool call is one daemon request on
+  a fresh `Client`; `wait` caps its timeout, reconnects on `DaemonGone` and resumes.
+  Bad arguments are JSON-RPC errors (-32602), daemon refusals `isError` results.
 - **`input`** — `parse`: JSON Lines → `Vec<Command>`. Every line is parsed before any
   command is returned. Each line that is not blank (only ASCII whitespace) must be a
   JSON array of strings with at least one element; each argument is also checked with
@@ -49,6 +55,7 @@ modules are private.
 ```text
 vai run [INPUT] [-j N] [--keep-going] [--progress] [--log-dir DIR]
 vai submit | resubmit | ps | show | logs | wait | cancel | daemon   # see README.md
+vai mcp
 ```
 
 A bare `vai` prints the subcommands and exits 2. `submit --sweep` (and with it
@@ -89,6 +96,8 @@ Lines (built with `serde_json`) on stdin or from a tempfile, covering the input
 contract and its errors, argv boundaries, output grouping, logs, exit statuses,
 signals, and usage errors. `command()` prepends `run`; `bare()` runs `vai` with
 exactly the given arguments, for the subcommand tests.
+
+`tests/mcp.rs` spawns `vai mcp` with its own `XDG_STATE_HOME` and speaks JSON-RPC over its pipes, several sessions against one daemon.
 
 `tests/daemon.rs` gives each test a `Home`: its own `XDG_STATE_HOME` under `/tmp`
 (short, for the socket path), `VAI_CPUS=4`, and a `Drop` that runs

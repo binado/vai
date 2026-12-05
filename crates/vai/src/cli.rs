@@ -46,6 +46,8 @@ pub enum Command {
     Cancel(jobs::Targets),
     /// Run or control the daemon.
     Daemon(jobs::Daemon),
+    /// Serve the daemon's jobs to an agent over MCP on standard input and output.
+    Mcp,
 }
 
 /// Arguments of `vai run`.
