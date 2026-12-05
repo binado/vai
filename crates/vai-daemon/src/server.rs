@@ -18,9 +18,9 @@ use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{Notify, watch};
 use tokio::task::JoinHandle;
 use vai_proto::{
-    Cancel, Handshake, JobId, JobRecord, JobState, LogRange, LogStream, Logs, Pause, Process,
-    Request, RequestError, Response, Resubmit, Resume, Show, Shutdown, Status, Submit, SubmitSweep,
-    SweepRecord, Target, Wait,
+    Cancel, Clean, Handshake, JobId, JobRecord, JobState, LogRange, LogStream, Logs, Pause,
+    Process, Request, RequestError, Response, Resubmit, Resume, Show, Shutdown, Status, Submit,
+    SubmitSweep, SweepRecord, Target, Wait,
 };
 
 use crate::environment::job_env;
@@ -118,6 +118,7 @@ impl From<StateError> for RequestError {
             StateError::NotQueued { id, state } => Self::NotQueued { id, state },
             StateError::NotPaused { id, state } => Self::NotPaused { id, state },
             StateError::NotStale { id, state } => Self::NotStale { id, state },
+            StateError::NotFinal { id, state } => Self::NotFinal { id, state },
             other => Self::Internal {
                 message: other.to_string(),
             },
@@ -559,6 +560,7 @@ impl Daemon {
             Request::Pause(pause) => self.pause(&pause),
             Request::Resume(resume) => self.resume(&resume),
             Request::Resubmit(resubmit) => self.resubmit(&resubmit),
+            Request::Clean(clean) => self.clean(&clean),
             Request::Shutdown(shutdown) => self.shutdown(&shutdown).await,
             _ => Err(RequestError::BadRequest {
                 message: "this daemon does not know that request".to_owned(),
@@ -689,6 +691,15 @@ impl Daemon {
             None => all_final.await,
         }
         let jobs = self.lock().records(&ids);
+        // A job cleaned while it was waited for has no result to report.
+        if let Some(id) = ids
+            .iter()
+            .find(|id| !jobs.iter().any(|job| job.id() == **id))
+        {
+            return Err(RequestError::UnknownTarget {
+                target: Target::Job(*id),
+            });
+        }
         let timed_out = jobs.iter().any(|job| !settled(job.state()));
         Ok(Response::Waited { jobs, timed_out })
     }
@@ -758,6 +769,56 @@ impl Daemon {
         drop(shared);
         self.wake.notify_one();
         Ok(Response::Resubmitted { ids })
+    }
+
+    fn clean(&self, clean: &Clean) -> Result<Response, RequestError> {
+        let older_than_ms = clean
+            .older_than_age()
+            .map(|age| u64::try_from(age.as_millis()).unwrap_or(u64::MAX));
+        // Forget under the lock, so a job can no longer start or be served,
+        // and delete after it, so slow deletes do not hold up other requests.
+        let (ids, store) = {
+            let mut shared = self.lock();
+            let now = now_ms();
+            let ids = if clean.targets().is_empty() {
+                shared.state.finished(older_than_ms, now)
+            } else {
+                let named = shared.resolve(clean.targets())?;
+                // Every named job must be final, even one too young to go.
+                for id in &named {
+                    let state = shared.state.job(*id).map(|job| job.state());
+                    if let Some(state) = state.filter(|state| !state.is_final()) {
+                        return Err(RequestError::NotFinal { id: *id, state });
+                    }
+                }
+                let old_enough = shared.state.finished(older_than_ms, now);
+                named
+                    .into_iter()
+                    .filter(|id| old_enough.contains(id))
+                    .collect()
+            };
+            let sweeps = shared.state.forget(&ids)?;
+            for id in &ids {
+                shared.watches.remove(id);
+            }
+            // Under the lock, so a new sweep of the same name cannot have
+            // written its file yet.
+            for name in &sweeps {
+                shared
+                    .store
+                    .remove_sweep(name)
+                    .map_err(|error| RequestError::Internal {
+                        message: error.to_string(),
+                    })?;
+            }
+            (ids, shared.store.clone())
+        };
+        for id in &ids {
+            store.remove(*id).map_err(|error| RequestError::Internal {
+                message: error.to_string(),
+            })?;
+        }
+        Ok(Response::Cleaned { ids })
     }
 
     async fn shutdown(&self, shutdown: &Shutdown) -> Result<Response, RequestError> {

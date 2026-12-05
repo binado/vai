@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use serde_json::json;
 use vai_daemon::{Config, DaemonError, Paths, serve, signal_stop};
 use vai_proto::{
-    Argv, Cancel, JobRecord, JobState, LogRange, LogStream, Logs, Pause, Request, Response,
+    Argv, Cancel, Clean, JobRecord, JobState, LogRange, LogStream, Logs, Pause, Request, Response,
     Resubmit, Resume, Show, Shutdown, Status, Submit, SubmitSweep, SweepName, Target, Wait,
 };
 
@@ -267,7 +267,15 @@ pub fn logs(args: &jobs::Logs) -> Result<Exit, Error> {
             }
             Err(error) => return Err(error),
         };
-        offset = copy_from(&path, offset)?;
+        match copy_from(&path, offset)? {
+            Some(next) => offset = next,
+            // A job that never started has no log. Otherwise the log is gone
+            // because the job was cleaned, which `show_job` reports.
+            None if ended(state) => {
+                show_job(&mut client, &args.target)?;
+            }
+            None => {}
+        }
         if ended(state) {
             return Ok(Exit::Success);
         }
@@ -280,11 +288,12 @@ fn ended(state: JobState) -> bool {
     state.is_final() || state == JobState::Stale
 }
 
-/// Prints the log at `path` from `offset` on, and returns the offset after it.
-fn copy_from(path: &std::path::Path, offset: u64) -> Result<u64, Error> {
+/// Prints the log at `path` from `offset` on, and returns the offset after it,
+/// or `None` when there is no such file.
+fn copy_from(path: &std::path::Path, offset: u64) -> Result<Option<u64>, Error> {
     let mut file = match File::open(path) {
         Ok(file) => file,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(offset),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(read_error(path, error)),
     };
     file.seek(SeekFrom::Start(offset))
@@ -293,7 +302,7 @@ fn copy_from(path: &std::path::Path, offset: u64) -> Result<u64, Error> {
     file.read_to_end(&mut bytes)
         .map_err(|error| read_error(path, error))?;
     write_stdout(&bytes)?;
-    Ok(offset + bytes.len() as u64)
+    Ok(Some(offset + bytes.len() as u64))
 }
 
 /// Writes `bytes` to standard output, reporting a reader that went away.
@@ -377,6 +386,23 @@ pub fn resume(args: &jobs::Targets) -> Result<Exit, Error> {
     let mut client = Client::connect_or_start(&paths()?)?;
     match client.request(&Request::Resume(Resume::new(args.targets.clone())))? {
         Response::Resumed { ids } => print_ids(&ids),
+        other => return Err(unexpected(&other)),
+    }
+    Ok(Exit::Success)
+}
+
+pub fn clean(args: &jobs::Clean) -> Result<Exit, Error> {
+    let mut clean = if args.targets.is_empty() {
+        Clean::all()
+    } else {
+        Clean::of(args.targets.clone())
+    };
+    if let Some(age) = args.older_than {
+        clean = clean.older_than(age);
+    }
+    let mut client = Client::connect_or_start(&paths()?)?;
+    match client.request(&Request::Clean(clean))? {
+        Response::Cleaned { ids } => print_ids(&ids),
         other => return Err(unexpected(&other)),
     }
     Ok(Exit::Success)

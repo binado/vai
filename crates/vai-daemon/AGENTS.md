@@ -23,7 +23,9 @@ neither `nix` nor `rustix` exposes `wait4`).
   name is never reused); `State` keeps per sweep its `max_running`, its jobs by index
   and how many hold a reservation (orphans included), and `resolve` answers sweep
   targets. `restore` takes each sweep's stored `max_running` (a sweep not listed is
-  uncapped) and rebuilds the counts. Only `restore` can leave the reserved
+  uncapped) and rebuilds the counts. `finished(older_than_ms, now)` lists the final
+  jobs (by end time) and `forget` drops final ones, and a sweep left without jobs,
+  refusing the whole set when one is not final (`StateError::NotFinal`). Only `restore` can leave the reserved
   CPUs above a shrunk capacity; `start` asserts that scheduling never does.
 - **`schedule`** — `schedule(&mut State) -> Vec<Start>`: FIFO with backfill over the
   queued jobs; a job whose sweep is at `max_running` is skipped, not blocking. It decides with a local free-CPU count, then calls the crate-private
@@ -36,7 +38,7 @@ neither `nix` nor `rustix` exposes `wait4`).
   environment.
 - **`store`** — `Store`: creates the directories (0700), writes `meta.json`, `sweeps/<name>.json` and
   `next_id` atomically (`.partial`, fsync, rename), `scan`s records and sweeps back (skipping
-  and reporting bad ones), and opens the logs for appending.
+  and reporting bad ones), `remove`s a job's directory (record first) and `remove_sweep`s a sweep file (`clean` does so, under the lock, for a sweep that lost its last job), and opens the logs for appending.
 - **`process`** (private) — spawns a job (a `std` child, reaped by `reap` on a blocking thread with `wait4`) in its own process group with output on its
   log files; reads a process's start time (`/proc/<pid>/stat` on Linux, `libproc` on
   macOS); `alive`, `terminate` (SIGTERM, then SIGKILL after the grace).

@@ -67,6 +67,12 @@ pub enum Response {
         /// Their ids, unchanged.
         ids: Vec<JobId>,
     },
+    /// The finished jobs whose directories were deleted. Their ids are not
+    /// used again.
+    Cleaned {
+        /// Their ids.
+        ids: Vec<JobId>,
+    },
     /// The daemon is stopping.
     ShuttingDown,
     /// The request was refused.
@@ -139,6 +145,15 @@ pub enum RequestError {
     /// Only stale jobs can be resubmitted.
     #[error("job {id} is {state}, not stale")]
     NotStale {
+        /// The job.
+        id: JobId,
+        /// Its state.
+        state: JobState,
+    },
+
+    /// Only final jobs can be cleaned.
+    #[error("job {id} is {state}, not finished")]
+    NotFinal {
         /// The job.
         id: JobId,
         /// Its state.

@@ -719,3 +719,110 @@ fn restoring_the_same_sweep_job_twice_counts_it_once() {
         .unwrap();
     assert_eq!(started(&mut state), [2]);
 }
+
+// Cleaning
+
+#[test]
+fn finished_jobs_are_forgotten_and_their_ids_are_not_reused() {
+    let mut state = state(4);
+    let done = submit(&mut state, 1).unwrap();
+    let kept = submit(&mut state, 1).unwrap();
+    started(&mut state);
+    state
+        .finish(done, End::Succeeded, Some(Exit::Code(0)), None, 10)
+        .unwrap();
+
+    assert_eq!(state.finished(None, 20), [done]);
+    state.forget(&[done]).unwrap();
+
+    assert!(state.job(done).is_none());
+    assert_eq!(job_state(&state, kept), JobState::Running);
+    assert_eq!(submit(&mut state, 1).unwrap().get(), 3);
+}
+
+#[test]
+fn only_final_jobs_can_be_forgotten_and_a_refusal_forgets_nothing() {
+    let mut state = state(1);
+    let running = submit(&mut state, 1).unwrap();
+    let queued = submit(&mut state, 1).unwrap();
+    let cancelled = submit(&mut state, 1).unwrap();
+    started(&mut state);
+    state.cancel(cancelled, 5).unwrap();
+
+    assert_eq!(state.finished(None, 20), [cancelled]);
+    assert_eq!(
+        state.forget(&[cancelled, running]),
+        Err(StateError::NotFinal {
+            id: running,
+            state: JobState::Running
+        })
+    );
+    assert_eq!(
+        state.forget(&[queued]),
+        Err(StateError::NotFinal {
+            id: queued,
+            state: JobState::Queued
+        })
+    );
+    assert!(state.job(cancelled).is_some(), "nothing was forgotten");
+    assert_eq!(
+        state.forget(&[JobId::new(9)]),
+        Err(StateError::UnknownJob(JobId::new(9)))
+    );
+}
+
+#[test]
+fn stale_and_orphaned_jobs_are_not_finished() {
+    let queued = record(1, 1, JobState::Queued, None);
+    let running = record(2, 1, JobState::Running, Some(process(10, 1)));
+    let lost = record(3, 1, JobState::Running, Some(process(11, 1)));
+    let (state, _) = State::restore(
+        cpus(4),
+        [],
+        [queued, running, lost],
+        JobId::new(4),
+        100,
+        |process| process.pid() == 10,
+    );
+
+    assert_eq!(job_state(&state, JobId::new(1)), JobState::Stale);
+    assert_eq!(job_state(&state, JobId::new(2)), JobState::Orphaned);
+    assert_eq!(state.finished(None, 100), [JobId::new(3)]);
+}
+
+#[test]
+fn older_than_compares_with_the_end_time() {
+    let mut state = state(4);
+    let old = submit(&mut state, 1).unwrap();
+    let recent = submit(&mut state, 1).unwrap();
+    started(&mut state);
+    state.finish(old, End::Failed, None, None, 1_000).unwrap();
+    state
+        .finish(recent, End::Succeeded, Some(Exit::Code(0)), None, 9_000)
+        .unwrap();
+
+    assert_eq!(state.finished(Some(5_000), 10_000), [old]);
+    assert_eq!(state.finished(Some(1_000), 10_000), [old, recent]);
+    assert_eq!(state.finished(Some(0), 10_000), [old, recent]);
+    assert_eq!(state.finished(Some(100_000), 10_000), []);
+}
+
+#[test]
+fn forgetting_the_last_job_of_a_sweep_forgets_the_sweep() {
+    let mut state = state(4);
+    let ids = submit_sweep(&mut state, "grid", 2, 2);
+    started(&mut state);
+    for id in &ids {
+        state
+            .finish(*id, End::Succeeded, Some(Exit::Code(0)), None, 5)
+            .unwrap();
+    }
+
+    state.forget(&ids[..1]).unwrap();
+    let grid = Target::Sweep(name("grid"));
+    assert_eq!(state.resolve(&grid), Ok(vec![ids[1]]));
+    assert!(state.resolve(&"grid.0".parse().unwrap()).is_err());
+
+    state.forget(&ids[1..]).unwrap();
+    assert_eq!(state.resolve(&grid), Err(StateError::UnknownTarget(grid)));
+}

@@ -260,6 +260,46 @@ impl Store {
         Ok(record)
     }
 
+    /// Deletes job `id`'s directory. The record goes first, so a job whose
+    /// deletion was interrupted is never read back half there.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Io`]; a directory that is already gone is not an error.
+    pub fn remove(&self, id: JobId) -> Result<(), StoreError> {
+        let meta = self.paths.meta(id);
+        let dir = self.paths.job(id);
+        for result in [fs::remove_file(&meta), fs::remove_dir_all(&dir)] {
+            match result {
+                Err(error) if error.kind() != io::ErrorKind::NotFound => {
+                    return Err(StoreError::Io {
+                        path: dir,
+                        source: error,
+                    });
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// Deletes the sweep file of `name`; one that is already gone is not an
+    /// error.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Io`].
+    pub fn remove_sweep(&self, name: &SweepName) -> Result<(), StoreError> {
+        let path = self.paths.sweep(name);
+        match fs::remove_file(&path) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(StoreError::Io {
+                path,
+                source: error,
+            }),
+            _ => Ok(()),
+        }
+    }
+
     /// Opens job `id`'s standard output and standard error for appending,
     /// creating them.
     ///

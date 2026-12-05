@@ -20,7 +20,7 @@ on `serde` and `thiserror`: no tokio, no I/O, no CLI crates. `#![forbid(unsafe_c
 - **`Handshake`**, **`PROTOCOL_VERSION`** — `check(client_version)` compares only the
   protocol, never the releases; `VersionMismatch` says to run `vai daemon restart`.
 - **`Request`** — internally tagged on `"type"`: `Submit`, `SubmitSweep` (a name, `max_running`, one `Argv` per job and the settings they share; never empty, checked when read; `submits()` gives one `Submit` each), `Status`, `Wait`,
-  `Cancel`, `Resubmit`, `Show`, `Logs` (`LogStream`, `LogRange::Tail|Offset`) and
+  `Cancel`, `Resubmit`, `Show`, `Logs` (`LogStream`, `LogRange::Tail|Offset`), `Clean` and
   `Shutdown`, each a struct with private fields, a constructor, `with_*` builders and
   accessors. `Wait`'s timeout travels as `timeout_ms`.
 - **`Response`** — internally tagged on `"type"`, struct variants. `SweepSubmitted` answers `SubmitSweep` with the ids in index order. `Error` carries a

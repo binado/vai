@@ -173,6 +173,15 @@ pub enum StateError {
     #[error("a sweep needs at least one job")]
     EmptySweep,
 
+    /// Only final jobs can be forgotten.
+    #[error("job {id} is {state}, not finished")]
+    NotFinal {
+        /// The job.
+        id: JobId,
+        /// Its state.
+        state: JobState,
+    },
+
     /// Every job id has been used.
     #[error("every job id has been used")]
     IdsExhausted,
@@ -569,6 +578,56 @@ impl State {
         job.env = Some(env);
         self.queued.insert(id);
         Ok(())
+    }
+
+    /// The final jobs that ended at least `older_than_ms` before `now_ms`, or
+    /// every final job, by id.
+    pub fn finished(&self, older_than_ms: Option<u64>, now_ms: u64) -> Vec<JobId> {
+        let cutoff = now_ms.saturating_sub(older_than_ms.unwrap_or(0));
+        self.jobs
+            .values()
+            .filter(|job| {
+                job.state().is_final()
+                    && (older_than_ms.is_none()
+                        || job.record.ended_ms().is_some_and(|ended| ended <= cutoff))
+            })
+            .map(|job| job.record.id())
+            .collect()
+    }
+
+    /// Forgets the final jobs `ids`. Their ids are not reused. A sweep that
+    /// loses its last job is forgotten too, and its name returned.
+    ///
+    /// # Errors
+    ///
+    /// [`StateError::UnknownJob`], or [`StateError::NotFinal`] for the first
+    /// job that is not final; nothing is forgotten then.
+    pub fn forget(&mut self, ids: &[JobId]) -> Result<Vec<SweepName>, StateError> {
+        for id in ids {
+            let job = self.jobs.get(id).ok_or(StateError::UnknownJob(*id))?;
+            if !job.state().is_final() {
+                return Err(StateError::NotFinal {
+                    id: *id,
+                    state: job.state(),
+                });
+            }
+        }
+        let mut gone = Vec::new();
+        for id in ids {
+            let Some(job) = self.jobs.remove(id) else {
+                continue;
+            };
+            if let (Some(name), Some(index)) = (job.record.sweep(), job.record.index())
+                && let Some(sweep) = self.sweeps.get_mut(name)
+            {
+                sweep.jobs.remove(&index);
+                if sweep.jobs.is_empty() {
+                    self.sweeps.remove(name);
+                    gone.push(name.clone());
+                }
+            }
+        }
+        Ok(gone)
     }
 
     /// Forgets the queued job `id`, which was just submitted and could not be

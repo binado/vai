@@ -24,8 +24,8 @@ pub use handshake::{Handshake, PROTOCOL_VERSION, VersionMismatch};
 pub use job::{JobId, JobState};
 pub use record::{Exit, JobRecord, Process, Rusage, TransitionError};
 pub use request::{
-    Cancel, LogRange, LogStream, Logs, Pause, Request, Resubmit, Resume, Show, Shutdown, Status,
-    Submit, SubmitSweep, Wait,
+    Cancel, Clean, LogRange, LogStream, Logs, Pause, Request, Resubmit, Resume, Show, Shutdown,
+    Status, Submit, SubmitSweep, Wait,
 };
 pub use response::{RequestError, Response};
 pub use sweep::SweepRecord;
