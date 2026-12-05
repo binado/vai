@@ -10,8 +10,9 @@ use std::time::{Duration, Instant};
 use serde_json::json;
 use vai_daemon::{Config, DaemonError, Paths, serve, signal_stop};
 use vai_proto::{
-    Argv, Cancel, Clean, JobRecord, JobState, LogRange, LogStream, Logs, Pause, Request, Response,
-    Resubmit, Resume, Show, Shutdown, Status, Submit, SubmitSweep, SweepName, Target, Wait,
+    Argv, Cancel, Clean, JobRecord, JobState, LogRange, LogStream, Logs, Pause, Provenance,
+    Request, Response, Resubmit, Resume, Show, Shutdown, Status, Submit, SubmitSweep, SweepName,
+    Target, Wait,
 };
 
 use crate::cli::jobs;
@@ -19,6 +20,7 @@ use crate::client::{self, Client};
 use crate::error::Error;
 use crate::execute::Exit;
 use crate::input;
+use crate::provenance;
 use crate::style;
 
 /// How often `logs --follow` looks for new output.
@@ -64,8 +66,10 @@ pub fn submit(args: &jobs::Submit) -> Result<Exit, Error> {
     }
     let argv = Argv::new(args.argv.clone())?;
     let cwd = std::env::current_dir().map_err(Error::CurrentDir)?;
-    let mut submit = Submit::new(argv, cwd)
-        .with_env(environment())
+    let env = environment();
+    let mut submit = Submit::new(argv, cwd.clone())
+        .with_provenance(provenance::capture(&cwd, &env))
+        .with_env(env)
         .with_cpus(args.cpus)
         .with_threads(args.threads);
     if let Some(label) = &args.label {
@@ -100,8 +104,10 @@ fn submit_sweep(args: &jobs::Submit, name: &SweepName) -> Result<Exit, Error> {
         })
         .collect::<Result<Vec<_>, _>>()?;
     let cwd = std::env::current_dir().map_err(Error::CurrentDir)?;
-    let mut sweep = SubmitSweep::new(name.clone(), argvs, cwd)?
-        .with_env(environment())
+    let env = environment();
+    let mut sweep = SubmitSweep::new(name.clone(), argvs, cwd.clone())?
+        .with_provenance(provenance::capture(&cwd, &env))
+        .with_env(env)
         .with_cpus(args.cpus)
         .with_threads(args.threads);
     if let Some(max_running) = args.max_running {
@@ -409,11 +415,14 @@ pub fn clean(args: &jobs::Clean) -> Result<Exit, Error> {
 }
 
 pub fn resubmit(args: &jobs::Resubmit) -> Result<Exit, Error> {
+    let env = environment();
+    let provenance = Provenance::new(provenance::environment(&env));
     let request = if args.stale {
-        Resubmit::all_stale(environment())
+        Resubmit::all_stale(env)
     } else {
-        Resubmit::new(args.targets.clone(), environment())
-    };
+        Resubmit::new(args.targets.clone(), env)
+    }
+    .with_provenance(provenance);
     let mut client = Client::connect_or_start(&paths()?)?;
     match client.request(&Request::Resubmit(request))? {
         Response::Resubmitted { ids } => print_ids(&ids),

@@ -767,7 +767,9 @@ impl Daemon {
             shared.state.check_resubmit(*id)?;
         }
         for id in &ids {
-            shared.state.resubmit(*id, resubmit.env().clone())?;
+            shared
+                .state
+                .resubmit(*id, resubmit.env().clone(), resubmit.provenance())?;
             shared.changed(*id);
         }
         drop(shared);

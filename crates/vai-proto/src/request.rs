@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Argv, ParseError, SweepName, Target, Threads};
+use crate::{Argv, ParseError, Provenance, SweepName, Target, Threads};
 
 /// What a client asks the daemon, one per line on the socket.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -48,6 +48,8 @@ pub struct Submit {
     threads: Threads,
     label: Option<String>,
     session: Option<String>,
+    #[serde(default)]
+    provenance: Option<Provenance>,
 }
 
 impl Submit {
@@ -62,6 +64,7 @@ impl Submit {
             threads: Threads::Auto,
             label: None,
             session: None,
+            provenance: None,
         }
     }
 
@@ -100,6 +103,13 @@ impl Submit {
         self
     }
 
+    /// Where the job comes from, as the client captured it.
+    #[must_use]
+    pub fn with_provenance(mut self, provenance: Provenance) -> Self {
+        self.provenance = Some(provenance);
+        self
+    }
+
     /// The command.
     pub fn argv(&self) -> &Argv {
         &self.argv
@@ -134,6 +144,11 @@ impl Submit {
     pub fn session(&self) -> Option<&str> {
         self.session.as_deref()
     }
+
+    /// Where it comes from.
+    pub fn provenance(&self) -> Option<&Provenance> {
+        self.provenance.as_ref()
+    }
 }
 
 /// The jobs of a sweep to queue, which share what the client captured when
@@ -150,6 +165,8 @@ pub struct SubmitSweep {
     threads: Threads,
     label: Option<String>,
     session: Option<String>,
+    #[serde(default)]
+    provenance: Option<Provenance>,
 }
 
 #[derive(Deserialize)]
@@ -163,6 +180,8 @@ struct RawSubmitSweep {
     threads: Threads,
     label: Option<String>,
     session: Option<String>,
+    #[serde(default)]
+    provenance: Option<Provenance>,
 }
 
 impl TryFrom<RawSubmitSweep> for SubmitSweep {
@@ -182,6 +201,7 @@ impl TryFrom<RawSubmitSweep> for SubmitSweep {
             threads: raw.threads,
             label: raw.label,
             session: raw.session,
+            provenance: raw.provenance,
         })
     }
 }
@@ -204,6 +224,7 @@ impl SubmitSweep {
             threads: Threads::Auto,
             label: None,
             session: None,
+            provenance: None,
         }
         .try_into()
     }
@@ -250,6 +271,13 @@ impl SubmitSweep {
         self
     }
 
+    /// What the client captured at submission, shared by every job.
+    #[must_use]
+    pub fn with_provenance(mut self, provenance: Provenance) -> Self {
+        self.provenance = Some(provenance);
+        self
+    }
+
     /// The sweep's name.
     pub fn name(&self) -> &SweepName {
         &self.name
@@ -279,6 +307,9 @@ impl SubmitSweep {
                 }
                 if let Some(session) = &self.session {
                     submit = submit.with_session(session);
+                }
+                if let Some(provenance) = &self.provenance {
+                    submit = submit.with_provenance(provenance.clone());
                 }
                 submit
             })
@@ -421,6 +452,8 @@ pub struct Resubmit {
     targets: Vec<Target>,
     all_stale: bool,
     env: BTreeMap<String, String>,
+    #[serde(default)]
+    provenance: Option<Provenance>,
 }
 
 impl Resubmit {
@@ -430,6 +463,7 @@ impl Resubmit {
             targets,
             all_stale: false,
             env,
+            provenance: None,
         }
     }
 
@@ -439,7 +473,17 @@ impl Resubmit {
             targets: Vec::new(),
             all_stale: true,
             env,
+            provenance: None,
         }
+    }
+
+    /// What the client captured of the new environment. Only its environment
+    /// is used: the daemon records which hashed variables differ from the
+    /// submission.
+    #[must_use]
+    pub fn with_provenance(mut self, provenance: Provenance) -> Self {
+        self.provenance = Some(provenance);
+        self
     }
 
     /// The jobs and sweeps named.
@@ -455,6 +499,11 @@ impl Resubmit {
     /// The environment the jobs run with.
     pub fn env(&self) -> &BTreeMap<String, String> {
         &self.env
+    }
+
+    /// The new environment as it is recorded.
+    pub fn provenance(&self) -> Option<&Provenance> {
+        self.provenance.as_ref()
     }
 }
 

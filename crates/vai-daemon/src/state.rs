@@ -3,8 +3,8 @@ use std::num::NonZeroU32;
 
 use thiserror::Error;
 use vai_proto::{
-    Exit, JobId, JobRecord, JobState, Process, Rusage, Submit, SweepJob, SweepName, Target,
-    TransitionError,
+    Exit, JobId, JobRecord, JobState, Process, Provenance, Rusage, Submit, SweepJob, SweepName,
+    Target, TransitionError,
 };
 
 /// What the daemon knows about its jobs and its CPU budget.
@@ -566,15 +566,21 @@ impl State {
         self.check_fits(job.cpus())
     }
 
-    /// Queues the stale job `id` again, to run with `env`.
+    /// Queues the stale job `id` again, to run with `env`, which the client
+    /// recorded as `provenance`.
     ///
     /// # Errors
     ///
     /// The errors of [`State::check_resubmit`].
-    pub fn resubmit(&mut self, id: JobId, env: BTreeMap<String, String>) -> Result<(), StateError> {
+    pub fn resubmit(
+        &mut self,
+        id: JobId,
+        env: BTreeMap<String, String>,
+        provenance: Option<&Provenance>,
+    ) -> Result<(), StateError> {
         self.check_resubmit(id)?;
         let job = self.jobs.get_mut(&id).ok_or(StateError::UnknownJob(id))?;
-        job.record.requeue()?;
+        job.record.requeue(provenance)?;
         job.env = Some(env);
         self.queued.insert(id);
         Ok(())

@@ -21,7 +21,7 @@ modules are private.
   `Response::Error` into `Error::Refused`, and a closed connection into
   `Error::DaemonGone`.
 - **`commands`** — one function per daemon subcommand. `submit` (with `--sweep`, it reads stdin with `input::parse`, so a bad line or empty input submits nothing, and sends one `SubmitSweep`) and `resubmit`
-  capture the UTF-8 environment and the current directory. `wait` reconnects and
+  capture the UTF-8 environment and the current directory, and `submit` its provenance. `wait` reconnects and
   resends with the remaining timeout on `DaemonGone`; `logs --follow` asks the
   daemon for the job's state and reads the log file itself every 200 ms.
 - **`mcp`** — `vai mcp`: a server on the official `rmcp` SDK over stdio (`#[tool_router]`,
@@ -32,6 +32,12 @@ modules are private.
   strings and are parsed with `vai-proto`. Bad arguments and daemon refusals are both
   `isError` results (rmcp reports malformed arguments that way); our own checks
   (`cpus`, targets, `tail` with `offset`) are JSON-RPC invalid-params errors.
+- **`provenance`** — `capture` builds the `Provenance` of a submission: the allowlist
+  (names, prefixes, and `VAI_ENV_ALLOW`) decides which values are kept in full and
+  which are SHA-256 hashed, and `git` runs as a subprocess in the cwd (`rev-parse HEAD`,
+  `status --porcelain --untracked-files=no`, `diff HEAD` capped at 1 MiB). Not a
+  repository, no commit or no `git`: no checkout, no error. `resubmit` sends only the
+  environment part.
 - **`input`** — `parse`: JSON Lines → `Vec<Command>`. Every line is parsed before any
   command is returned. Each line that is not blank (only ASCII whitespace) must be a
   JSON array of strings with at least one element; each argument is also checked with
