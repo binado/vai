@@ -53,7 +53,7 @@ neither `nix` nor `rustix` exposes `wait4`).
   sits in a `std::sync::Mutex`, locked once per request or scheduling pass and never
   across an `.await`. A `Notify` wakes the scheduler; each spawned job gets a task
   that waits for its child, each orphan one that waits for its group; a panic in one
-  ends its job as failed (`spawn_job_task`). `SubmitSweep` writes `next_id`, every job's record, then the sweep file (jobs first: a crash between leaves jobs naming a sweep with no file, which restore runs uncapped, whereas a sweep file ahead of its jobs would reserve the name for nothing), and withdraws the whole sweep if any write fails; `run` restores with the scanned sweeps' caps. A job's record is written as running before its process is spawned, then again with the process; a failed first write ends the job as failed without spawning it. A cancelled job keeps its CPUs until its whole group is gone, and a
+  ends its job as failed (`spawn_job_task`). `SubmitSweep` writes `next_id`, every job's record, then the sweep file (jobs first: a crash between leaves jobs naming a sweep with no file, which restore runs uncapped, whereas a sweep file ahead of its jobs would reserve the name for nothing), and withdraws the whole sweep (state and files) if any write fails; `run` restores with the scanned sweeps' caps. A job's record is written as running before its process is spawned, then again with the process; a failed first write ends the job as failed without spawning it. A cancelled job keeps its CPUs until its whole group is gone, and a
   shutdown stops scheduling before it cancels. SIGTERM and SIGINT stop the daemon
   and leave jobs running; `signal_stop` does the same to a daemon of any protocol.
 

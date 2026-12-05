@@ -616,7 +616,11 @@ impl Daemon {
         if let Err(error) = stored {
             for id in &ids {
                 shared.state.withdraw(*id);
+                // Best effort: a record left behind would come back as a
+                // second job of the same index after a restart.
+                let _ = shared.store.remove(*id);
             }
+            let _ = shared.store.remove_sweep(sweep.name());
             return Err(RequestError::Internal {
                 message: error.to_string(),
             });
