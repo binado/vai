@@ -244,9 +244,11 @@ impl Daemon {
 
     fn submit(&self, args: SubmitArgs) -> Result<Value, Failure> {
         let argv = Argv::new(args.argv).map_err(|error| Failure::Params(error.to_string()))?;
+        let here = std::env::current_dir().map_err(Error::CurrentDir)?;
+        // The daemon resolves nothing: a relative directory is this process's.
         let cwd = match args.cwd {
-            Some(cwd) => cwd,
-            None => std::env::current_dir().map_err(Error::CurrentDir)?,
+            Some(cwd) => here.join(cwd),
+            None => here,
         };
         let mut submit = Submit::new(argv, cwd)
             .with_env(environment())

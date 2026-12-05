@@ -178,6 +178,18 @@ fn a_job_is_submitted_waited_for_read_and_listed() {
 }
 
 #[test]
+fn a_relative_cwd_is_resolved_against_the_servers_directory() {
+    let home = Home::new();
+    let mut session = home.session();
+    session.initialize();
+
+    session.tool("submit", json!({ "argv": ["true"], "cwd": "." }));
+    let shown = session.tool("show", json!({ "target": "1" }));
+    let here = std::env::current_dir().unwrap();
+    assert_eq!(shown["cwd"], here.join(".").to_str().unwrap());
+}
+
+#[test]
 fn status_lists_only_the_sessions_own_jobs_unless_asked_for_all() {
     let home = Home::new();
     let mut first = home.session();
