@@ -9,8 +9,8 @@ use std::time::{Duration, Instant};
 use serde_json::json;
 use vai_daemon::{Config, DaemonError, Paths, serve, signal_stop};
 use vai_proto::{
-    Argv, Cancel, JobRecord, JobState, LogRange, LogStream, Logs, Request, Response, Resubmit,
-    Show, Shutdown, Status, Submit, Target, Wait,
+    Argv, Cancel, JobRecord, JobState, LogRange, LogStream, Logs, Pause, Request, Response,
+    Resubmit, Resume, Show, Shutdown, Status, Submit, Target, Wait,
 };
 
 use crate::cli::jobs;
@@ -305,6 +305,24 @@ pub fn cancel(args: &jobs::Targets) -> Result<Exit, Error> {
     let mut client = Client::connect_or_start(&paths()?)?;
     match client.request(&Request::Cancel(Cancel::new(args.targets.clone())))? {
         Response::Cancelled { ids } => print_ids(&ids),
+        other => return Err(unexpected(&other)),
+    }
+    Ok(Exit::Success)
+}
+
+pub fn pause(args: &jobs::Targets) -> Result<Exit, Error> {
+    let mut client = Client::connect_or_start(&paths()?)?;
+    match client.request(&Request::Pause(Pause::new(args.targets.clone())))? {
+        Response::Paused { ids } => print_ids(&ids),
+        other => return Err(unexpected(&other)),
+    }
+    Ok(Exit::Success)
+}
+
+pub fn resume(args: &jobs::Targets) -> Result<Exit, Error> {
+    let mut client = Client::connect_or_start(&paths()?)?;
+    match client.request(&Request::Resume(Resume::new(args.targets.clone())))? {
+        Response::Resumed { ids } => print_ids(&ids),
         other => return Err(unexpected(&other)),
     }
     Ok(Exit::Success)
