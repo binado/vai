@@ -16,7 +16,7 @@ server. Unix only. `#![forbid(unsafe_code)]`: platform calls go through `nix`,
   `Cancellation::Signal` for one that holds CPUs. `restore(capacity, records,
   next_id, now, alive)` rebuilds the state after a restart (running → orphaned or
   lost, queued/paused → stale) and returns the ids whose record changed;
-  `check_resubmit` and `resubmit` queue a stale job again, and `withdraw` forgets a job
+  `pause` takes a queued job out of the queued set and `resume` puts it back (the set is ordered by id, so it keeps its submit position); `check_pause`/`check_resume` refuse without changing anything. `check_resubmit` and `resubmit` queue a stale job again, and `withdraw` forgets a job
   that was just submitted and could not be stored. Only `restore` can leave the reserved
   CPUs above a shrunk capacity; `start` asserts that scheduling never does.
 - **`schedule`** — `schedule(&mut State) -> Vec<Start>`: FIFO with backfill over the
@@ -50,7 +50,7 @@ server. Unix only. `#![forbid(unsafe_code)]`: platform calls go through `nix`,
 
 ## Not yet
 
-GPUs, sweeps and `max_running`, pause/resume, thread variables, provenance and
+GPUs, sweeps and `max_running`, thread variables, provenance and
 rusage. Add each with its tests, following `DESIGN.md`.
 
 ## Testing
