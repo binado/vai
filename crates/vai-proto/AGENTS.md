@@ -38,7 +38,7 @@ on `serde` and `thiserror`: no tokio, no I/O, no CLI crates. `#![forbid(unsafe_c
   `JobRecord::provenance`. `EnvEntry` is `Value` or `Sha256` (64 lowercase hex digits,
   checked); `GitRecord` is the commit, a dirty flag and an optional, possibly
   truncated diff (only when dirty). `JobRecord::requeue` takes the resubmission's
-  provenance and records the hashed names that changed (`resubmit_changed`). The
+  provenance and records the names added, removed or hash-changed (`resubmit_changed`; a full/hashed mismatch is skipped). The
   proto crate hashes nothing: the client does.
 - **`ParseError`** — every `FromStr` and `Argv` error.
 

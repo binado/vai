@@ -50,14 +50,6 @@ impl EnvEntry {
         }
         Ok(Self::Sha256(hash))
     }
-
-    /// The hash, when the value itself was not kept.
-    fn hash(&self) -> Option<&str> {
-        match self {
-            Self::Sha256(hash) => Some(hash),
-            Self::Value(_) => None,
-        }
-    }
 }
 
 /// What the client saw of the checkout its working directory is in when the
@@ -188,26 +180,31 @@ impl Provenance {
         self.checkout_at_submission.as_ref()
     }
 
-    /// The names of the hashed variables that differ in the latest
-    /// resubmission from the submission, sorted.
+    /// The names of the variables added or removed by the latest
+    /// resubmission, and of the hashed ones whose hash differs, sorted.
     pub fn resubmit_changed(&self) -> &[String] {
         &self.resubmit_changed
     }
 
-    /// Notes that a resubmission captured `env`: records which hashed
-    /// variables are not as they were at submission.
+    /// Notes that a resubmission captured `env`: records the variables that
+    /// were added or removed, and the hashed ones whose hash differs. A
+    /// variable stored in full on one side and hashed on the other (the
+    /// allowlist changed) cannot be compared without hashing, so it is not
+    /// listed.
     pub(crate) fn resubmitted(&mut self, env: &BTreeMap<String, EnvEntry>) {
-        let hashed = |env: &BTreeMap<String, EnvEntry>, name: &str| {
-            env.get(name).and_then(EnvEntry::hash).map(str::to_owned)
+        let changed = |name: &String| match (self.env.get(name), env.get(name)) {
+            (Some(EnvEntry::Sha256(old)), Some(EnvEntry::Sha256(new))) => old != new,
+            (Some(_), Some(_)) => false,
+            _ => true,
         };
         self.resubmit_changed = self
             .env
             .keys()
             .chain(env.keys())
-            .filter(|name| hashed(&self.env, name) != hashed(env, name))
-            .cloned()
             .collect::<std::collections::BTreeSet<_>>()
             .into_iter()
+            .filter(|name| changed(name))
+            .cloned()
             .collect();
     }
 }

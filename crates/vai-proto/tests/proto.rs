@@ -529,6 +529,8 @@ fn a_requeue_records_the_hashed_variables_that_changed() {
             ("PATH".to_owned(), EnvEntry::Value("/new".to_owned())),
             ("MY_TOKEN".to_owned(), EnvEntry::sha256(token).unwrap()),
             ("SAME".to_owned(), EnvEntry::sha256(HASH).unwrap()),
+            // Hashed at submission, stored in full now: the allowlist changed.
+            ("SWITCHED".to_owned(), EnvEntry::Value("v".to_owned())),
         ]);
         if let Some(hash) = extra {
             env.insert("ADDED".to_owned(), EnvEntry::sha256(hash).unwrap());
@@ -541,6 +543,7 @@ fn a_requeue_records_the_hashed_variables_that_changed() {
             ("MY_TOKEN".to_owned(), EnvEntry::sha256(HASH).unwrap()),
             ("SAME".to_owned(), EnvEntry::sha256(HASH).unwrap()),
             ("GONE".to_owned(), EnvEntry::sha256(HASH).unwrap()),
+            ("SWITCHED".to_owned(), EnvEntry::sha256(HASH).unwrap()),
         ]),
     ));
     let mut record = JobRecord::queued(JobId::new(1), &submit, 0);
@@ -551,6 +554,6 @@ fn a_requeue_records_the_hashed_variables_that_changed() {
     assert_eq!(
         record.provenance().unwrap().resubmit_changed(),
         ["ADDED", "GONE", "MY_TOKEN"],
-        "allowlisted values are not listed, they are stored as they are"
+        "a variable whose representation changed is not listed"
     );
 }
