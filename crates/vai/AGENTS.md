@@ -20,7 +20,7 @@ modules are private.
   `daemon.log`) and retries with backoff for 5 s. `request` turns
   `Response::Error` into `Error::Refused`, and a closed connection into
   `Error::DaemonGone`.
-- **`commands`** — one function per daemon subcommand. `submit` and `resubmit`
+- **`commands`** — one function per daemon subcommand. `submit` (with `--sweep`, it reads stdin with `input::parse`, so a bad line or empty input submits nothing, and sends one `SubmitSweep`) and `resubmit`
   capture the UTF-8 environment and the current directory, and `submit` its provenance. `wait` reconnects and
   resends with the remaining timeout on `DaemonGone`; `logs --follow` asks the
   daemon for the job's state and reads the log file itself every 200 ms.
@@ -50,7 +50,7 @@ modules are private.
   `report_failures`/`tail`.
 - **`style`** — colors of messages on stderr and of `--help`. Every style goes through
   `console` with `for_stderr`, so `NO_COLOR` and non-terminals get plain text.
-- **`error`** — the CLI `Error`: input and run errors, `NotImplemented`, and the
+- **`error`** — the CLI `Error`: input and run errors, and the
   client's errors (`Connect`, `StartDaemon`, `DaemonGone`, `Version`, `Refused`, …).
 - **`main`** — dispatch on the subcommand. For `run`: read the whole input once,
   parse once, then run. `Exit::Code` carries a daemon subcommand's own exit code
@@ -65,8 +65,7 @@ vai submit | resubmit | ps | show | logs | wait | cancel | clean | daemon   # se
 vai mcp
 ```
 
-A bare `vai` prints the subcommands and exits 2. `submit --sweep` (and with it
-`--max-running`) is `Error::NotImplemented`. `-j`
+A bare `vai` prints the subcommands and exits 2. `-j`
 defaults to 1 (sequential, in input order). Every `run` flag combination is valid;
 `--log-dir` and `VAI_LOG_DIR` (both clap) are the only way to get a log directory,
 and there is no default one. `run` has no template, no printing mode and no

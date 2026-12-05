@@ -11,7 +11,7 @@ use vai_daemon::{Config, DaemonError, Paths, Store, run};
 use vai_proto::{
     Argv, Cancel, Exit, Handshake, JobId, JobRecord, JobState, LogRange, LogStream, Logs, Pause,
     Process, Request, RequestError, Response, Resubmit, Resume, Show, Shutdown, Status, Submit,
-    Target, Threads, Wait,
+    SubmitSweep, Target, Threads, Wait,
 };
 
 struct Daemon {
@@ -757,4 +757,50 @@ async fn a_queued_job_has_set_no_variables() {
         .request(Request::Cancel(Cancel::new(vec![Target::Job(running)])))
         .await;
     daemon.shut_down().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sweep_that_cannot_be_stored_leaves_nothing_on_disk() {
+    let (dir, paths) = temp();
+    let daemon = start_in(dir, paths, 1).await;
+    // A file where the sweeps directory goes makes writing the sweep fail
+    // after its jobs were written.
+    let blocker = daemon.paths.root().join("sweeps");
+    std::fs::write(&blocker, "").unwrap();
+    let sweep = |name: &str| {
+        let argvs = vec![Argv::new(vec!["true".to_owned()]).unwrap(); 2];
+        Request::SubmitSweep(
+            SubmitSweep::new(name.parse().unwrap(), argvs, PathBuf::from("/"))
+                .unwrap()
+                .with_env(BTreeMap::from([(
+                    "PATH".to_owned(),
+                    std::env::var("PATH").unwrap(),
+                )])),
+        )
+    };
+
+    let response = daemon.request(sweep("grid")).await;
+    assert!(
+        matches!(
+            response,
+            Response::Error {
+                error: RequestError::Internal { .. }
+            }
+        ),
+        "{response:?}"
+    );
+    let left: Vec<_> = std::fs::read_dir(daemon.paths.jobs()).unwrap().collect();
+    assert!(left.is_empty(), "{left:?}");
+
+    std::fs::remove_file(&blocker).unwrap();
+    let Response::SweepSubmitted { ids, .. } = daemon.request(sweep("grid")).await else {
+        panic!("the retry was refused");
+    };
+    assert_eq!(ids, [JobId::new(3), JobId::new(4)], "ids are not reused");
+    let dir = daemon.shut_down().await;
+    let scan = Store::open(Paths::new(dir.path().join("vai")))
+        .unwrap()
+        .scan()
+        .unwrap();
+    assert_eq!(scan.records().len(), 2, "only the retry's jobs exist");
 }

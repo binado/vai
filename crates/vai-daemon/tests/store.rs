@@ -3,8 +3,9 @@ use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 
+use std::num::NonZeroU32;
 use vai_daemon::{Paths, Store, StoreError};
-use vai_proto::{Argv, JobId, JobRecord, Submit};
+use vai_proto::{Argv, JobId, JobRecord, Submit, SweepRecord};
 
 fn store() -> (tempfile::TempDir, Store) {
     let dir = tempfile::tempdir().unwrap();
@@ -101,4 +102,59 @@ fn logs_are_opened_for_appending() {
         "a\nb\n"
     );
     assert_eq!(fs::read_to_string(store.paths().stderr(id)).unwrap(), "");
+}
+
+#[test]
+fn sweeps_are_written_atomically_and_scanned_back() {
+    let (_dir, store) = store();
+    let sweep = SweepRecord::new(
+        "grid".parse().unwrap(),
+        NonZeroU32::new(2).unwrap(),
+        vec![JobId::new(1), JobId::new(2)],
+    )
+    .unwrap();
+    store.write_sweep(&sweep).unwrap();
+    store.write(&record(1)).unwrap();
+
+    assert_eq!(store.read_sweep(sweep.name()).unwrap(), sweep);
+    let scan = store.scan().unwrap();
+    assert_eq!(scan.sweeps(), [sweep]);
+    assert!(scan.skipped().is_empty());
+    let files: Vec<_> = fs::read_dir(store.paths().root().join("sweeps"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(files, ["grid.json"], "no .partial file is left behind");
+}
+
+#[test]
+fn a_corrupt_sweep_file_is_skipped_and_reported() {
+    let (_dir, store) = store();
+    let good = SweepRecord::new(
+        "good".parse().unwrap(),
+        NonZeroU32::MIN,
+        vec![JobId::new(1)],
+    )
+    .unwrap();
+    store.write_sweep(&good).unwrap();
+    let sweeps = store.paths().root().join("sweeps");
+    fs::write(sweeps.join("broken.json"), "{not json").unwrap();
+    fs::write(
+        sweeps.join("other.json"),
+        r#"{"name": "good", "max_running": 1, "jobs": [1]}"#,
+    )
+    .unwrap();
+    fs::write(sweeps.join("notes.txt"), "ignored").unwrap();
+
+    let scan = store.scan().unwrap();
+
+    assert_eq!(scan.sweeps(), [good]);
+    assert_eq!(scan.skipped().len(), 2, "{:?}", scan.skipped());
+    let errors: Vec<_> = scan.skipped().iter().map(ToString::to_string).collect();
+    assert!(errors.iter().any(|error| error.contains("broken.json")));
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.contains("it records sweep good"))
+    );
 }
