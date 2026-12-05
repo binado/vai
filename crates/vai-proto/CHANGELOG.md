@@ -1,0 +1,30 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [0.3.0](https://github.com/binado/vai/releases/tag/vai-proto-v0.3.0) - 2026-12-05
+
+### Added
+
+- [**breaking**] remove vai pause and vai resume ([#75](https://github.com/binado/vai/pull/75))
+- submit sweeps with vai submit --sweep ([#71](https://github.com/binado/vai/pull/71))
+- record provenance at submission ([#69](https://github.com/binado/vai/pull/69))
+- add vai clean to delete finished jobs' directories ([#68](https://github.com/binado/vai/pull/68))
+- *(daemon)* cap a sweep's running jobs in the scheduler ([#65](https://github.com/binado/vai/pull/65))
+- *(daemon)* record peak memory and CPU time when a job ends ([#67](https://github.com/binado/vai/pull/67))
+- *(daemon)* set thread and VAI_ variables when a job starts ([#64](https://github.com/binado/vai/pull/64))
+- add vai pause and vai resume ([#66](https://github.com/binado/vai/pull/66))
+- build the M0 daemon (submit, ps, show, logs, wait, cancel, resubmit, daemon) ([#61](https://github.com/binado/vai/pull/61))
+- [**breaking**] scaffold the daemon design (vai run, vai-proto, vai-daemon) ([#60](https://github.com/binado/vai/pull/60))
+
+### Other
+
+- [**breaking**] make proto requests plain data ([#77](https://github.com/binado/vai/pull/77))
+- [**breaking**] drop the sweep cap and the sweep files ([#76](https://github.com/binado/vai/pull/76))
+- [**breaking**] drop environment hashing from provenance ([#74](https://github.com/binado/vai/pull/74))
+- [**breaking**] probe orphan process groups instead of watching the leader ([#73](https://github.com/binado/vai/pull/73))
