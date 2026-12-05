@@ -372,7 +372,10 @@ fn a_sweep_runs_its_jobs_under_its_cap_and_answers_to_its_targets() {
     assert_eq!(home.ok(&["logs", "grid.1"]), "one\n");
     let shown = home.json(&["show", "grid.2"]);
     assert_eq!(shown["id"], 3);
-    assert!(shown["provenance"].is_object(), "sweep jobs record provenance");
+    assert!(
+        shown["provenance"].is_object(),
+        "sweep jobs record provenance"
+    );
     assert_eq!(
         (shown["sweep"].as_str(), shown["index"].as_u64()),
         (Some("grid"), Some(2))
