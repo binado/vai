@@ -3,7 +3,7 @@ use std::num::NonZeroU32;
 
 use thiserror::Error;
 use vai_proto::{
-    Exit, JobId, JobRecord, JobState, Process, Provenance, Submit, Target, TransitionError,
+    Exit, JobId, JobRecord, JobState, Process, Provenance, Rusage, Submit, Target, TransitionError,
 };
 
 /// What the daemon knows about its jobs and its CPU budget.
@@ -111,6 +111,24 @@ pub enum StateError {
     /// The job holds no reservation, so it cannot end that way.
     #[error("job {id} is {state}, not running")]
     NotRunning {
+        /// The job.
+        id: JobId,
+        /// Its state.
+        state: JobState,
+    },
+
+    /// Only queued jobs can be paused.
+    #[error("job {id} is {state}, not queued")]
+    NotQueued {
+        /// The job.
+        id: JobId,
+        /// Its state.
+        state: JobState,
+    },
+
+    /// Only paused jobs can be resumed.
+    #[error("job {id} is {state}, not paused")]
+    NotPaused {
         /// The job.
         id: JobId,
         /// Its state.
@@ -268,12 +286,19 @@ impl State {
         }
     }
 
-    /// Records that the running job `id` was spawned at `now_ms` as `process`.
+    /// Records that the running job `id` was spawned at `now_ms` as `process`,
+    /// with `env_set` the variables vai set for it.
     ///
     /// # Errors
     ///
     /// [`StateError::UnknownJob`], or [`StateError::NotRunning`].
-    pub fn spawned(&mut self, id: JobId, process: Process, now_ms: u64) -> Result<(), StateError> {
+    pub fn spawned(
+        &mut self,
+        id: JobId,
+        process: Process,
+        env_set: BTreeMap<String, String>,
+        now_ms: u64,
+    ) -> Result<(), StateError> {
         let job = self.jobs.get_mut(&id).ok_or(StateError::UnknownJob(id))?;
         if job.state() != JobState::Running {
             return Err(StateError::NotRunning {
@@ -281,7 +306,7 @@ impl State {
                 state: job.state(),
             });
         }
-        job.record.record_spawn(now_ms, process)?;
+        job.record.record_spawn(now_ms, process, env_set)?;
         Ok(())
     }
 
@@ -297,6 +322,7 @@ impl State {
         id: JobId,
         end: End,
         exit: Option<Exit>,
+        rusage: Option<Rusage>,
         now_ms: u64,
     ) -> Result<(), StateError> {
         let job = self.jobs.get_mut(&id).ok_or(StateError::UnknownJob(id))?;
@@ -306,7 +332,8 @@ impl State {
                 state: job.state(),
             });
         }
-        job.record.end(end.into(), now_ms, exit)?;
+        job.record
+            .end_with_usage(end.into(), now_ms, exit, rusage)?;
         job.env = None;
         self.reserved -= job.cpus().get();
         Ok(())
@@ -332,6 +359,66 @@ impl State {
         job.env = None;
         self.queued.remove(&id);
         Ok(Cancellation::Cancelled)
+    }
+
+    /// Whether the queued job `id` can be paused, which [`State::pause`] does
+    /// without failing.
+    ///
+    /// # Errors
+    ///
+    /// [`StateError::UnknownJob`], or [`StateError::NotQueued`].
+    pub fn check_pause(&self, id: JobId) -> Result<(), StateError> {
+        let job = self.jobs.get(&id).ok_or(StateError::UnknownJob(id))?;
+        if job.state() != JobState::Queued {
+            return Err(StateError::NotQueued {
+                id,
+                state: job.state(),
+            });
+        }
+        Ok(())
+    }
+
+    /// Holds the queued job `id` back from starting until it is resumed.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`State::check_pause`].
+    pub fn pause(&mut self, id: JobId) -> Result<(), StateError> {
+        self.check_pause(id)?;
+        let job = self.jobs.get_mut(&id).ok_or(StateError::UnknownJob(id))?;
+        job.record.pause()?;
+        self.queued.remove(&id);
+        Ok(())
+    }
+
+    /// Whether the paused job `id` can be queued again, which
+    /// [`State::resume`] does without failing.
+    ///
+    /// # Errors
+    ///
+    /// [`StateError::UnknownJob`], or [`StateError::NotPaused`].
+    pub fn check_resume(&self, id: JobId) -> Result<(), StateError> {
+        let job = self.jobs.get(&id).ok_or(StateError::UnknownJob(id))?;
+        if job.state() != JobState::Paused {
+            return Err(StateError::NotPaused {
+                id,
+                state: job.state(),
+            });
+        }
+        Ok(())
+    }
+
+    /// Queues the paused job `id` again, at its place in submit order.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`State::check_resume`].
+    pub fn resume(&mut self, id: JobId) -> Result<(), StateError> {
+        self.check_resume(id)?;
+        let job = self.jobs.get_mut(&id).ok_or(StateError::UnknownJob(id))?;
+        job.record.resume()?;
+        self.queued.insert(id);
+        Ok(())
     }
 
     /// Whether the stale job `id` can be queued again, which

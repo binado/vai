@@ -24,6 +24,14 @@ modules are private.
   capture the UTF-8 environment and the current directory, and `submit` its provenance. `wait` reconnects and
   resends with the remaining timeout on `DaemonGone`; `logs --follow` asks the
   daemon for the job's state and reads the log file itself every 200 ms.
+- **`mcp`** — `vai mcp`: a server on the official `rmcp` SDK over stdio (`#[tool_router]`,
+  one tool per daemon request). Tokio runs only here, as a current-thread runtime;
+  the blocking `Client` is used from `spawn_blocking`. It creates a session id
+  (`mcp-<ms hex>-<pid>`), tags every submit with it and filters `status` by it.
+  `wait` caps its timeout, reconnects on `DaemonGone` and resumes. Targets arrive as
+  strings and are parsed with `vai-proto`. Bad arguments and daemon refusals are both
+  `isError` results (rmcp reports malformed arguments that way); our own checks
+  (`cpus`, targets, `tail` with `offset`) are JSON-RPC invalid-params errors.
 - **`provenance`** — `capture` builds the `Provenance` of a submission: the allowlist
   (names, prefixes, and `VAI_ENV_ALLOW`) decides which values are kept in full and
   which are SHA-256 hashed, and `git` runs as a subprocess in the cwd (`rev-parse HEAD`,
@@ -55,6 +63,7 @@ modules are private.
 ```text
 vai run [INPUT] [-j N] [--keep-going] [--progress] [--log-dir DIR]
 vai submit | resubmit | ps | show | logs | wait | cancel | daemon   # see README.md
+vai mcp
 ```
 
 A bare `vai` prints the subcommands and exits 2. `submit --sweep` (and with it
@@ -95,6 +104,8 @@ Lines (built with `serde_json`) on stdin or from a tempfile, covering the input
 contract and its errors, argv boundaries, output grouping, logs, exit statuses,
 signals, and usage errors. `command()` prepends `run`; `bare()` runs `vai` with
 exactly the given arguments, for the subcommand tests.
+
+`tests/mcp.rs` spawns `vai mcp` with its own `XDG_STATE_HOME` and speaks JSON-RPC over its pipes, several sessions against one daemon.
 
 `tests/daemon.rs` gives each test a `Home`: its own `XDG_STATE_HOME` under `/tmp`
 (short, for the socket path), `VAI_CPUS=4`, and a `Drop` that runs

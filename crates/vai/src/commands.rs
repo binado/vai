@@ -9,8 +9,8 @@ use std::time::{Duration, Instant};
 use serde_json::json;
 use vai_daemon::{Config, DaemonError, Paths, serve, signal_stop};
 use vai_proto::{
-    Argv, Cancel, JobRecord, JobState, LogRange, LogStream, Logs, Provenance, Request, Response,
-    Resubmit, Show, Shutdown, Status, Submit, Target, Wait,
+    Argv, Cancel, JobRecord, JobState, LogRange, LogStream, Logs, Pause, Provenance, Request,
+    Response, Resubmit, Resume, Show, Shutdown, Status, Submit, Target, Wait,
 };
 
 use crate::cli::jobs;
@@ -36,7 +36,7 @@ fn unexpected(response: &Response) -> Error {
 
 /// The caller's environment, as the job will see it. Variables that are not
 /// UTF-8 cannot cross the socket and are left out, with a warning.
-fn environment() -> BTreeMap<String, String> {
+pub(crate) fn environment() -> BTreeMap<String, String> {
     let mut env = BTreeMap::new();
     for (name, value) in std::env::vars_os() {
         match (name.into_string(), value.into_string()) {
@@ -53,7 +53,7 @@ fn environment() -> BTreeMap<String, String> {
 }
 
 /// The command as shell syntax, for listings.
-fn shown(argv: &Argv) -> String {
+pub(crate) fn shown(argv: &Argv) -> String {
     vai_exec::render_shell(argv.words()).unwrap_or_else(|_| format!("{:?}", argv.words()))
 }
 
@@ -308,6 +308,24 @@ pub fn cancel(args: &jobs::Targets) -> Result<Exit, Error> {
     let mut client = Client::connect_or_start(&paths()?)?;
     match client.request(&Request::Cancel(Cancel::new(args.targets.clone())))? {
         Response::Cancelled { ids } => print_ids(&ids),
+        other => return Err(unexpected(&other)),
+    }
+    Ok(Exit::Success)
+}
+
+pub fn pause(args: &jobs::Targets) -> Result<Exit, Error> {
+    let mut client = Client::connect_or_start(&paths()?)?;
+    match client.request(&Request::Pause(Pause::new(args.targets.clone())))? {
+        Response::Paused { ids } => print_ids(&ids),
+        other => return Err(unexpected(&other)),
+    }
+    Ok(Exit::Success)
+}
+
+pub fn resume(args: &jobs::Targets) -> Result<Exit, Error> {
+    let mut client = Client::connect_or_start(&paths()?)?;
+    match client.request(&Request::Resume(Resume::new(args.targets.clone())))? {
+        Response::Resumed { ids } => print_ids(&ids),
         other => return Err(unexpected(&other)),
     }
     Ok(Exit::Success)

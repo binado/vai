@@ -44,8 +44,14 @@ pub enum Command {
     Wait(jobs::Wait),
     /// Cancel jobs.
     Cancel(jobs::Targets),
+    /// Hold queued jobs back from starting.
+    Pause(jobs::Targets),
+    /// Queue paused jobs again.
+    Resume(jobs::Targets),
     /// Run or control the daemon.
     Daemon(jobs::Daemon),
+    /// Serve the daemon's jobs to an agent over MCP on standard input and output.
+    Mcp,
 }
 
 /// Arguments of `vai run`.
