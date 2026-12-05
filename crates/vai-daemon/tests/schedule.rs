@@ -97,7 +97,7 @@ fn finishing_a_job_frees_its_cpus_for_the_next_pass() {
     assert_eq!(started(&mut state), [1]);
 
     state
-        .finish(first, End::Succeeded, Some(Exit::Code(0)), 0)
+        .finish(first, End::Succeeded, Some(Exit::Code(0)), None, 0)
         .unwrap();
 
     assert_eq!(job_state(&state, first), JobState::Succeeded);
@@ -138,7 +138,7 @@ fn only_a_job_holding_a_reservation_can_finish() {
     let mut state = state(4);
     let queued = submit(&mut state, 1).unwrap();
     assert_eq!(
-        state.finish(queued, End::Failed, None, 0),
+        state.finish(queued, End::Failed, None, None, 0),
         Err(StateError::NotRunning {
             id: queued,
             state: JobState::Queued
@@ -146,15 +146,15 @@ fn only_a_job_holding_a_reservation_can_finish() {
     );
 
     schedule(&mut state);
-    state.finish(queued, End::Failed, None, 0).unwrap();
+    state.finish(queued, End::Failed, None, None, 0).unwrap();
     assert!(matches!(
-        state.finish(queued, End::Failed, None, 0),
+        state.finish(queued, End::Failed, None, None, 0),
         Err(StateError::NotRunning { .. })
     ));
     assert_eq!(state.free_cpus(), 4, "a reservation is released once");
 
     assert_eq!(
-        state.finish(JobId::new(99), End::Failed, None, 0),
+        state.finish(JobId::new(99), End::Failed, None, None, 0),
         Err(StateError::UnknownJob(JobId::new(99)))
     );
 }
@@ -199,7 +199,7 @@ fn a_resumed_job_goes_back_ahead_of_later_jobs() {
     let third = submit(&mut state, 1).unwrap();
     assert_eq!(started(&mut state), [second.get()]);
     state
-        .finish(second, End::Succeeded, Some(Exit::Code(0)), 1)
+        .finish(second, End::Succeeded, Some(Exit::Code(0)), None, 1)
         .unwrap();
 
     state.resume(first).unwrap();
@@ -207,7 +207,7 @@ fn a_resumed_job_goes_back_ahead_of_later_jobs() {
     assert_eq!(job_state(&state, first), JobState::Queued);
     assert_eq!(started(&mut state), [first.get()]);
     state
-        .finish(first, End::Succeeded, Some(Exit::Code(0)), 2)
+        .finish(first, End::Succeeded, Some(Exit::Code(0)), None, 2)
         .unwrap();
     assert_eq!(started(&mut state), [third.get()]);
 }
@@ -279,7 +279,7 @@ fn a_running_job_keeps_its_cpus_until_its_process_ends() {
     assert_eq!(state.free_cpus(), 0);
 
     state
-        .finish(id, End::Cancelled, Some(Exit::Signal(15)), 5)
+        .finish(id, End::Cancelled, Some(Exit::Signal(15)), None, 5)
         .unwrap();
     assert_eq!(job_state(&state, id), JobState::Cancelled);
     assert_eq!(
@@ -396,7 +396,9 @@ fn a_fresh_job_waits_for_an_orphan_and_starts_once_it_is_lost() {
 
     assert!(schedule(&mut state).is_empty());
 
-    state.finish(JobId::new(1), End::Lost, None, 1).unwrap();
+    state
+        .finish(JobId::new(1), End::Lost, None, None, 1)
+        .unwrap();
     assert_eq!(job_state(&state, JobId::new(1)), JobState::Lost);
     assert_eq!(started(&mut state), [2]);
 }
@@ -408,7 +410,9 @@ fn orphans_over_a_smaller_budget_block_everything_until_they_end() {
     assert_eq!(state.free_cpus(), 0);
     submit(&mut state, 1).unwrap();
     assert!(schedule(&mut state).is_empty());
-    state.finish(JobId::new(1), End::Lost, None, 1).unwrap();
+    state
+        .finish(JobId::new(1), End::Lost, None, None, 1)
+        .unwrap();
     assert_eq!(started(&mut state), [2]);
 }
 
