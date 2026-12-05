@@ -119,8 +119,8 @@ impl JobRecord {
         self.session.as_deref()
     }
 
-    /// Where it came from: its environment (values outside the allowlist as
-    /// hashes) and its checkout at submission.
+    /// Where it came from: its allowlisted environment variables
+    /// and its checkout at submission.
     pub fn provenance(&self) -> Option<&Provenance> {
         self.provenance.as_deref()
     }
@@ -257,18 +257,14 @@ impl JobRecord {
         Ok(())
     }
 
-    /// Queues a stale job again. `resubmitted` is what the client captured
-    /// of the new environment; the record keeps the provenance of the
-    /// submission and notes which hashed variables changed since.
+    /// Queues a stale job again. The record keeps the provenance of the
+    /// submission.
     ///
     /// # Errors
     ///
     /// [`TransitionError`] unless it is stale.
-    pub fn requeue(&mut self, resubmitted: Option<&Provenance>) -> Result<(), TransitionError> {
+    pub fn requeue(&mut self) -> Result<(), TransitionError> {
         self.allow(JobState::Queued, &[JobState::Stale])?;
-        if let Some(provenance) = self.provenance.as_deref_mut() {
-            provenance.resubmitted(resubmitted.map(Provenance::env));
-        }
         self.state = JobState::Queued;
         Ok(())
     }
