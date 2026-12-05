@@ -224,17 +224,20 @@ impl State {
             if id >= state.next_id {
                 state.next_id = id.next().unwrap_or(id);
             }
+            state.jobs.insert(id, Job { record, env: None });
+        }
+        for job in state.jobs.values() {
+            let record = job.record();
             if let (Some(name), Some(index)) = (record.sweep(), record.index()) {
                 let sweep = state
                     .sweeps
                     .entry(name.clone())
                     .or_insert_with(|| Sweep::new(NonZeroU32::MAX));
-                sweep.jobs.insert(index, id);
+                sweep.jobs.insert(index, record.id());
                 if record.state().holds_reservation() {
                     sweep.running += 1;
                 }
             }
-            state.jobs.insert(id, Job { record, env: None });
         }
         state.reserved = state
             .jobs

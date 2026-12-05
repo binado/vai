@@ -607,3 +607,18 @@ fn restoring_a_sweep_without_a_stored_cap_leaves_it_uncapped() {
     state.resubmit(JobId::new(2), BTreeMap::new()).unwrap();
     assert_eq!(started(&mut state), [1, 2]);
 }
+
+#[test]
+fn restoring_the_same_sweep_job_twice_counts_it_once() {
+    let records = [
+        sweep_record(1, 0, JobState::Running, Some(process(10, 1))),
+        sweep_record(1, 0, JobState::Running, Some(process(10, 1))),
+        sweep_record(2, 1, JobState::Stale, None),
+    ];
+    let sweeps = [(name("grid"), cpus(1))];
+    let (mut state, _) = State::restore(cpus(4), sweeps, records, JobId::new(3), 0, |_| true);
+    state.resubmit(JobId::new(2), BTreeMap::new()).unwrap();
+
+    state.finish(JobId::new(1), End::Lost, None, 1).unwrap();
+    assert_eq!(started(&mut state), [2]);
+}
