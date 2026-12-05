@@ -260,12 +260,14 @@ impl JobRecord {
         let unstarted = self.started_ms.is_none()
             && self.process.is_none()
             && self.ended_ms.is_none()
-            && self.exit.is_none()
-            && self.env_set.is_empty();
+            && self.exit.is_none();
+        if self.process.is_none() && !self.env_set.is_empty() {
+            return Some("a job without a process has no environment set".to_owned());
+        }
         match state {
-            JobState::Queued | JobState::Paused | JobState::Stale if !unstarted => Some(format!(
-                "a {state} job has not started, ended, exited or had its environment set"
-            )),
+            JobState::Queued | JobState::Paused | JobState::Stale if !unstarted => {
+                Some(format!("a {state} job has not started, ended or exited"))
+            }
             JobState::Running | JobState::Orphaned
                 if self.ended_ms.is_some()
                     || self.exit.is_some()

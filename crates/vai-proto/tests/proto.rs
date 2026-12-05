@@ -411,6 +411,8 @@ fn a_record_whose_fields_contradict_its_state_is_refused() {
         json!({"state": "queued", "ended_ms": 2_000}),
         json!({"state": "stale", "process": {"pid": 5}, "started_ms": 1_500}),
         json!({"state": "queued", "env_set": {"VAI_JOB_ID": "5"}}),
+        json!({"state": "running", "env_set": {"VAI_JOB_ID": "5"}}),
+        json!({"state": "cancelled", "ended_ms": 2_000, "env_set": {"VAI_JOB_ID": "5"}}),
         json!({"state": "running", "started_ms": 1_500}),
         json!({"state": "succeeded"}),
         json!({"state": "succeeded", "ended_ms": 2_000, "exit": {"signal": 9}}),
