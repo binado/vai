@@ -2,9 +2,8 @@
 
 The daemon, built bottom-up from `DESIGN.md`: the state and the scheduling policy
 (pure, tested with plain `#[test]`s), the store, process handling, and the tokio
-server. Unix only. `#![forbid(unsafe_code)]`: platform calls go through `nix`,
-`rustix` (Linux), `libproc` (macOS) and `wait4` (reaping a job's leader with its rusage;
-neither `nix` nor `rustix` exposes `wait4`).
+server. Unix only. `#![forbid(unsafe_code)]`: platform calls go through `nix`
+and `wait4` (reaping a job's leader with its rusage; `nix` does not expose `wait4`).
 
 ## Modules
 
@@ -16,8 +15,8 @@ neither `nix` nor `rustix` exposes `wait4`).
   job. `cancel` cancels a job that has not started, or returns
   `Cancellation::Signal` for one that holds CPUs. `restore(capacity, records,
   next_id, now, alive)` rebuilds the state after a restart (running → orphaned or
-  lost, queued/paused → stale) and returns the ids whose record changed;
-  `pause` takes a queued job out of the queued set and `resume` puts it back (the set is ordered by id, so it keeps its submit position); `check_pause`/`check_resume` refuse without changing anything. `check_resubmit` and `resubmit` queue a stale job again, and `withdraw` forgets a job
+  lost, queued → stale) and returns the ids whose record changed;
+  `check_resubmit` and `resubmit` queue a stale job again, and `withdraw` forgets a job
   that was just submitted and could not be stored. `submit_sweep(name, submits, now)` queues a sweep's jobs together (indexed from 0, all or nothing; a
   name is taken while any of its jobs exists); `State` keeps per sweep only its jobs by index, for `resolve` and name uniqueness, and `restore` rebuilds
   sweeps from the `sweep` and `index` of the records. `finished(older_than_ms, now)` lists the final
@@ -36,11 +35,9 @@ neither `nix` nor `rustix` exposes `wait4`).
   `next_id` atomically (`.partial`, fsync, rename), `scan`s records back (skipping
   and reporting bad ones), `remove`s a job's directory (record first) and opens the logs for appending.
 - **`process`** (private) — spawns a job (a `std` child, reaped by `reap` on a blocking thread with `wait4`) in its own process group with output on its
-  log files; reads a process's start time (`/proc/<pid>/stat` on Linux, `libproc` on
-  macOS); `alive`, `terminate` (SIGTERM, then SIGKILL after the grace).
-- **`watch`** (private) — waits for an orphan: the leader's exit on a blocking
-  thread (kqueue on macOS, pidfd + poll on Linux, both with a short timeout so a
-  stopping runtime is not held up), then probes the group.
+  log files; `alive`, `group_exists`, `terminate` (SIGTERM, then SIGKILL after the grace),
+  and `until_group_gone`, which probes a group on an interval: every 5 seconds for an orphan,
+  which the daemon cannot `wait` for.
 - **`server`** — `serve`/`run` with `Config` (`cpus`, `detached`, and test knobs
   `with_grace`, `with_group_probe`). It takes the `flock` on `daemon.lock` (and
   writes its pid), restores the state, binds the socket, and runs the connection
@@ -48,7 +45,7 @@ neither `nix` nor `rustix` exposes `wait4`).
   (`State`, `Store`, a `watch::Sender<JobState>` per job, the ids being cancelled)
   sits in a `std::sync::Mutex`, locked once per request or scheduling pass and never
   across an `.await`. A `Notify` wakes the scheduler; each spawned job gets a task
-  that waits for its child, each orphan one that waits for its group; a panic in one
+  that waits for its child, each orphan one that probes its group; a panic in one
   ends its job as failed (`spawn_job_task`). `SubmitSweep` writes `next_id` and every job's record, and withdraws the whole sweep (state and files) if any write fails. A job's record is written as running before its process is spawned, then again with the process; a failed first write ends the job as failed without spawning it. A cancelled job keeps its CPUs until its whole group is gone, and a
   shutdown stops scheduling before it cancels. SIGTERM and SIGINT stop the daemon
   and leave jobs running; `signal_stop` does the same to a daemon of any protocol.

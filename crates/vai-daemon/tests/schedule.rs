@@ -176,101 +176,12 @@ fn a_queued_job_is_cancelled_at_once_and_never_starts() {
     assert_eq!(state.cancel(id, 6), Ok(Cancellation::AlreadyFinal));
 }
 
-// Pausing
-
-#[test]
-fn a_paused_job_is_never_scheduled() {
-    let mut state = state(4);
-    let id = submit(&mut state, 1).unwrap();
-
-    state.pause(id).unwrap();
-
-    assert_eq!(job_state(&state, id), JobState::Paused);
-    assert!(schedule(&mut state).is_empty());
-    assert_eq!(state.free_cpus(), 4);
-}
-
-#[test]
-fn a_resumed_job_goes_back_ahead_of_later_jobs() {
-    let mut state = state(1);
-    let first = submit(&mut state, 1).unwrap();
-    let second = submit(&mut state, 1).unwrap();
-    state.pause(first).unwrap();
-    let third = submit(&mut state, 1).unwrap();
-    assert_eq!(started(&mut state), [second.get()]);
-    state
-        .finish(second, End::Succeeded, Some(Exit::Code(0)), None, 1)
-        .unwrap();
-
-    state.resume(first).unwrap();
-
-    assert_eq!(job_state(&state, first), JobState::Queued);
-    assert_eq!(started(&mut state), [first.get()]);
-    state
-        .finish(first, End::Succeeded, Some(Exit::Code(0)), None, 2)
-        .unwrap();
-    assert_eq!(started(&mut state), [third.get()]);
-}
-
-#[test]
-fn only_queued_jobs_can_be_paused_and_only_paused_ones_resumed() {
-    let mut state = state(1);
-    let running = submit(&mut state, 1).unwrap();
-    let queued = submit(&mut state, 1).unwrap();
-    let cancelled = submit(&mut state, 1).unwrap();
-    state.cancel(cancelled, 0).unwrap();
-    started(&mut state);
-    state.pause(queued).unwrap();
-
-    for (id, job_state) in [
-        (running, JobState::Running),
-        (queued, JobState::Paused),
-        (cancelled, JobState::Cancelled),
-    ] {
-        let error = StateError::NotQueued {
-            id,
-            state: job_state,
-        };
-        assert_eq!(state.pause(id), Err(error.clone()), "{id}");
-        assert_eq!(state.check_pause(id), Err(error));
-    }
-    for (id, job_state) in [
-        (running, JobState::Running),
-        (cancelled, JobState::Cancelled),
-    ] {
-        let error = StateError::NotPaused {
-            id,
-            state: job_state,
-        };
-        assert_eq!(state.resume(id), Err(error.clone()), "{id}");
-        assert_eq!(state.check_resume(id), Err(error));
-    }
-    let unknown = JobId::new(99);
-    assert_eq!(state.pause(unknown), Err(StateError::UnknownJob(unknown)));
-    assert_eq!(state.resume(unknown), Err(StateError::UnknownJob(unknown)));
-    assert_eq!(job_state(&state, running), JobState::Running);
-    assert_eq!(state.free_cpus(), 0, "pausing never touches a reservation");
-}
-
-#[test]
-fn a_paused_job_can_be_cancelled() {
-    let mut state = state(4);
-    let id = submit(&mut state, 1).unwrap();
-    state.pause(id).unwrap();
-
-    assert_eq!(state.cancel(id, 5), Ok(Cancellation::Cancelled));
-
-    assert_eq!(job_state(&state, id), JobState::Cancelled);
-    assert!(state.resume(id).is_err());
-    assert!(schedule(&mut state).is_empty());
-}
-
 #[test]
 fn a_running_job_keeps_its_cpus_until_its_process_ends() {
     let mut state = state(4);
     let id = submit(&mut state, 4).unwrap();
     schedule(&mut state);
-    let process = process(42, 7);
+    let process = process(42);
     state.spawned(id, process, BTreeMap::new(), 3).unwrap();
     assert_eq!(state.job(id).unwrap().record().started_ms(), Some(3));
 
@@ -299,7 +210,7 @@ fn cancelling_or_spawning_an_unknown_job_is_an_error() {
     );
     let id = submit(&mut state, 1).unwrap();
     assert_eq!(
-        state.spawned(id, process(1, 1), BTreeMap::new(), 0),
+        state.spawned(id, process(1), BTreeMap::new(), 0),
         Err(StateError::NotRunning {
             id,
             state: JobState::Queued
@@ -351,14 +262,13 @@ fn record(id: u64, n: u32, job_state: JobState, process: Option<Process>) -> Job
 
 #[test]
 fn restoring_orphans_live_jobs_loses_dead_ones_and_stales_queued_ones() {
-    let alive = process(10, 1);
-    let dead = process(11, 1);
+    let alive = process(10);
+    let dead = process(11);
     let records = [
         record(1, 3, JobState::Running, Some(alive)),
         record(2, 1, JobState::Running, Some(dead)),
         record(3, 1, JobState::Queued, None),
-        record(4, 1, JobState::Paused, None),
-        record(5, 1, JobState::Succeeded, None),
+        record(4, 1, JobState::Succeeded, None),
     ];
 
     let (state, changed) = State::restore(cpus(4), records, JobId::new(3), 9, |process| {
@@ -372,23 +282,22 @@ fn restoring_orphans_live_jobs_loses_dead_ones_and_stales_queued_ones() {
             JobState::Orphaned,
             JobState::Lost,
             JobState::Stale,
-            JobState::Stale,
             JobState::Succeeded
         ]
     );
-    assert_eq!(changed, [1, 2, 3, 4].map(JobId::new));
+    assert_eq!(changed, [1, 2, 3].map(JobId::new));
     assert_eq!(state.free_cpus(), 1, "the orphan keeps its reservation");
     assert_eq!(
         state.job(JobId::new(2)).unwrap().record().ended_ms(),
         Some(9)
     );
-    assert_eq!(state.next_id(), JobId::new(6), "ids are never reused");
+    assert_eq!(state.next_id(), JobId::new(5), "ids are never reused");
     assert!(state.jobs().all(|job| job.env().is_none()));
 }
 
 #[test]
 fn a_fresh_job_waits_for_an_orphan_and_starts_once_it_is_lost() {
-    let orphan = process(10, 1);
+    let orphan = process(10);
     let records = [record(1, 4, JobState::Running, Some(orphan))];
     let (mut state, _) = State::restore(cpus(4), records, JobId::new(2), 0, |_| true);
     let fresh = submit(&mut state, 4).unwrap();
@@ -405,7 +314,7 @@ fn a_fresh_job_waits_for_an_orphan_and_starts_once_it_is_lost() {
 
 #[test]
 fn orphans_over_a_smaller_budget_block_everything_until_they_end() {
-    let records = [record(1, 8, JobState::Running, Some(process(10, 1)))];
+    let records = [record(1, 8, JobState::Running, Some(process(10)))];
     let (mut state, _) = State::restore(cpus(4), records, JobId::new(2), 0, |_| true);
     assert_eq!(state.free_cpus(), 0);
     submit(&mut state, 1).unwrap();
@@ -423,13 +332,13 @@ fn a_stale_job_is_queued_again_with_its_new_environment() {
     let id = JobId::new(1);
     let env = BTreeMap::from([("B".to_owned(), "2".to_owned())]);
 
-    state.resubmit(id, env.clone(), None).unwrap();
+    state.resubmit(id, env.clone()).unwrap();
 
     assert_eq!(job_state(&state, id), JobState::Queued);
     assert_eq!(state.job(id).unwrap().env(), Some(&env));
     assert_eq!(started(&mut state), [1]);
     assert_eq!(
-        state.resubmit(id, env, None),
+        state.resubmit(id, env),
         Err(StateError::NotStale {
             id,
             state: JobState::Running
@@ -442,7 +351,7 @@ fn a_stale_job_larger_than_a_shrunk_budget_cannot_be_resubmitted() {
     let records = [record(1, 8, JobState::Queued, None)];
     let (mut state, _) = State::restore(cpus(4), records, JobId::new(2), 0, |_| true);
     assert_eq!(
-        state.resubmit(JobId::new(1), BTreeMap::new(), None),
+        state.resubmit(JobId::new(1), BTreeMap::new()),
         Err(StateError::TooLarge {
             cpus: cpus(8),
             capacity: cpus(4)
@@ -450,8 +359,8 @@ fn a_stale_job_larger_than_a_shrunk_budget_cannot_be_resubmitted() {
     );
 }
 
-fn process(pid: u32, start_time: u64) -> Process {
-    Process::new(pid, Some(start_time)).unwrap()
+fn process(pid: u32) -> Process {
+    Process::new(pid).unwrap()
 }
 
 /// A record in any `job_state`, built as it would be read back from disk.
@@ -489,7 +398,7 @@ fn a_running_record_without_a_process_is_lost() {
 
 #[test]
 fn restoring_the_same_job_twice_reserves_its_cpus_once() {
-    let orphan = process(10, 1);
+    let orphan = process(10);
     let records = [
         record(1, 3, JobState::Running, Some(orphan)),
         record(1, 3, JobState::Running, Some(orphan)),
@@ -623,7 +532,7 @@ fn sweep_record(id: u64, index: usize, job_state: JobState, process: Option<Proc
 #[test]
 fn restoring_rebuilds_a_sweep_from_its_jobs_records() {
     let records = [
-        sweep_record(1, 0, JobState::Running, Some(process(10, 1))),
+        sweep_record(1, 0, JobState::Running, Some(process(10))),
         sweep_record(2, 1, JobState::Stale, None),
     ];
     let (state, _) = State::restore(cpus(4), records, JobId::new(3), 0, |_| true);
@@ -690,8 +599,8 @@ fn only_final_jobs_can_be_forgotten_and_a_refusal_forgets_nothing() {
 #[test]
 fn stale_and_orphaned_jobs_are_not_finished() {
     let queued = record(1, 1, JobState::Queued, None);
-    let running = record(2, 1, JobState::Running, Some(process(10, 1)));
-    let lost = record(3, 1, JobState::Running, Some(process(11, 1)));
+    let running = record(2, 1, JobState::Running, Some(process(10)));
+    let lost = record(3, 1, JobState::Running, Some(process(11)));
     let (state, _) = State::restore(
         cpus(4),
         [queued, running, lost],

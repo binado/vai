@@ -5,10 +5,10 @@ use std::time::Duration;
 
 use serde_json::json;
 use vai_proto::{
-    Argv, Cancel, Clean, EnvEntry, Exit, GitRecord, Handshake, JobId, JobRecord, JobState,
-    LogRange, LogStream, Logs, ParseError, Pause, Process, Provenance, Request, RequestError,
-    Response, Resubmit, Resume, Rusage, Show, Shutdown, Status, Submit, SubmitSweep, SweepJob,
-    SweepName, Target, Threads, Wait,
+    Argv, Cancel, Clean, Exit, GitRecord, Handshake, JobId, JobRecord, JobState, LogRange,
+    LogStream, Logs, ParseError, Process, Provenance, Request, RequestError, Response, Resubmit,
+    Rusage, Show, Shutdown, Status, Submit, SubmitSweep, SweepJob, SweepName, Target, Threads,
+    Wait,
 };
 
 fn argv(words: &[&str]) -> Argv {
@@ -60,7 +60,7 @@ fn job_ids_are_digits_only() {
 fn final_states_and_reservations_follow_the_state_diagram() {
     use JobState::*;
     let all = [
-        Queued, Paused, Running, Succeeded, Failed, Cancelled, Orphaned, Lost, Stale,
+        Queued, Running, Succeeded, Failed, Cancelled, Orphaned, Lost, Stale,
     ];
     let finals: Vec<_> = all.into_iter().filter(|state| state.is_final()).collect();
     assert_eq!(finals, [Succeeded, Failed, Cancelled, Lost]);
@@ -292,20 +292,6 @@ fn status_wait_and_cancel_round_trip() {
 }
 
 #[test]
-fn pause_and_resume_round_trip() {
-    let targets = vec![Target::Job(JobId::new(3)), "grid".parse().unwrap()];
-
-    let value = round_trip(&Request::Pause(Pause::new(targets.clone())));
-    assert_eq!(value["type"], "pause");
-    assert_eq!(value["targets"], json!(["3", "grid"]));
-
-    let value = round_trip(&Request::Resume(Resume::new(targets.clone())));
-    assert_eq!(value["type"], "resume");
-    assert_eq!(Resume::new(targets.clone()).targets(), targets);
-    assert_eq!(Pause::new(targets.clone()).targets(), targets);
-}
-
-#[test]
 fn clean_round_trips_with_its_age_in_milliseconds() {
     let value = round_trip(&Request::Clean(Clean::all()));
     assert_eq!(value["type"], "clean");
@@ -430,7 +416,7 @@ fn a_finished_record_keeps_its_process_and_exit() {
     record
         .record_spawn(
             2_000,
-            Process::new(123, Some(99)).unwrap(),
+            Process::new(123).unwrap(),
             BTreeMap::from([("OMP_NUM_THREADS".to_owned(), "2".to_owned())]),
         )
         .unwrap();
@@ -439,7 +425,7 @@ fn a_finished_record_keeps_its_process_and_exit() {
         .unwrap();
 
     let value = serde_json::to_value(&record).unwrap();
-    assert_eq!(value["process"], json!({"pid": 123, "start_time": 99}));
+    assert_eq!(value["process"], json!({"pid": 123}));
     assert_eq!(value["exit"], json!({"signal": 15}));
     assert_eq!(value["state"], "failed");
     assert_eq!(value["env_set"], json!({"OMP_NUM_THREADS": "2"}));
@@ -487,8 +473,6 @@ fn responses_round_trip() {
     });
     assert_eq!(value["timed_out"], true);
     response_round_trip(&Response::Cancelled { ids: vec![id] });
-    response_round_trip(&Response::Paused { ids: vec![id] });
-    response_round_trip(&Response::Resumed { ids: vec![id] });
     response_round_trip(&Response::Resubmitted { ids: vec![id] });
     let value = response_round_trip(&Response::Cleaned { ids: vec![id] });
     assert_eq!(value["type"], "cleaned");
@@ -541,12 +525,12 @@ fn job_ids_start_at_one_and_never_overflow() {
 #[test]
 fn a_process_needs_a_pid_that_names_one_group() {
     for pid in [0, u32::try_from(i32::MAX).unwrap() + 1, u32::MAX] {
-        assert_eq!(Process::new(pid, None), Err(ParseError::Process(pid)));
+        assert_eq!(Process::new(pid), Err(ParseError::Process(pid)));
         let text = format!(r#"{{"pid": {pid}}}"#);
         assert!(serde_json::from_str::<Process>(&text).is_err(), "{text}");
     }
     let process: Process = serde_json::from_str(r#"{"pid": 5}"#).unwrap();
-    assert_eq!((process.pid(), process.start_time()), (5, None));
+    assert_eq!(process.pid(), 5);
     assert_eq!(serde_json::to_value(process).unwrap(), json!({"pid": 5}));
 }
 
@@ -586,10 +570,10 @@ fn a_record_moves_only_along_legal_transitions() {
     );
     assert!(
         queued
-            .record_spawn(1, Process::new(5, None).unwrap(), BTreeMap::new())
+            .record_spawn(1, Process::new(5).unwrap(), BTreeMap::new())
             .is_err()
     );
-    assert!(queued.requeue(None).is_err());
+    assert!(queued.requeue().is_err());
     assert_eq!(queued, record(), "a refused transition changes nothing");
 
     queued.mark_running().unwrap();
@@ -607,12 +591,10 @@ fn a_record_moves_only_along_legal_transitions() {
 
 // Provenance
 
-const HASH: &str = "1ec1c26b50d5d3c58d9583181af8076655fe00756bf7285940ba3670f99fcba0";
-
 fn provenance(checkout: GitRecord) -> Provenance {
     Provenance::new(BTreeMap::from([
-        ("PATH".to_owned(), EnvEntry::Value("/bin".to_owned())),
-        ("MY_TOKEN".to_owned(), EnvEntry::sha256(HASH).unwrap()),
+        ("PATH".to_owned(), "/bin".to_owned()),
+        ("OMP_NUM_THREADS".to_owned(), "3".to_owned()),
     ]))
     .with_checkout(checkout)
 }
@@ -625,7 +607,7 @@ fn provenance_round_trips_through_submit_and_the_record() {
     let value = round_trip(&Request::Submit(submit.clone()));
     assert_eq!(
         value["provenance"]["env"],
-        json!({"PATH": {"value": "/bin"}, "MY_TOKEN": {"sha256": HASH}})
+        json!({"PATH": "/bin", "OMP_NUM_THREADS": "3"})
     );
     assert_eq!(
         value["provenance"]["checkout_at_submission"],
@@ -658,13 +640,6 @@ fn a_submit_without_provenance_is_accepted() {
 
 #[test]
 fn malformed_provenance_is_refused() {
-    assert_eq!(
-        EnvEntry::sha256("ABC"),
-        Err(ParseError::Sha256("ABC".to_owned()))
-    );
-    assert!(serde_json::from_value::<EnvEntry>(json!({"sha256": "abc"})).is_err());
-    let upper = HASH.to_uppercase();
-    assert!(serde_json::from_value::<EnvEntry>(json!({"sha256": upper})).is_err());
     for git in [
         json!({"commit": "", "dirty": false}),
         json!({"commit": "a", "dirty": false, "diff": "x"}),
@@ -675,47 +650,13 @@ fn malformed_provenance_is_refused() {
 }
 
 #[test]
-fn a_requeue_records_the_hashed_variables_that_changed() {
-    let other = "0".repeat(64);
-    let entries = |token: &str, extra: Option<&str>| {
-        let mut env = BTreeMap::from([
-            ("PATH".to_owned(), EnvEntry::Value("/new".to_owned())),
-            ("MY_TOKEN".to_owned(), EnvEntry::sha256(token).unwrap()),
-            ("SAME".to_owned(), EnvEntry::sha256(HASH).unwrap()),
-            // Hashed at submission, stored in full now: the allowlist changed.
-            ("SWITCHED".to_owned(), EnvEntry::Value("v".to_owned())),
-        ]);
-        if let Some(hash) = extra {
-            env.insert("ADDED".to_owned(), EnvEntry::sha256(hash).unwrap());
-        }
-        Provenance::new(env)
-    };
-    let submit = Submit::new(argv(&["true"]), PathBuf::from("/")).with_provenance(Provenance::new(
-        BTreeMap::from([
-            ("PATH".to_owned(), EnvEntry::Value("/old".to_owned())),
-            ("MY_TOKEN".to_owned(), EnvEntry::sha256(HASH).unwrap()),
-            ("SAME".to_owned(), EnvEntry::sha256(HASH).unwrap()),
-            ("GONE".to_owned(), EnvEntry::sha256(HASH).unwrap()),
-            ("SWITCHED".to_owned(), EnvEntry::sha256(HASH).unwrap()),
-        ]),
-    ));
+fn a_requeue_keeps_the_provenance_of_the_submission() {
+    let dirty = provenance(GitRecord::clean("abc123"));
+    let submit = Submit::new(argv(&["true"]), PathBuf::from("/")).with_provenance(dirty.clone());
     let mut record = JobRecord::queued(JobId::new(1), &submit, 0);
     record.mark_stale().unwrap();
-    record
-        .requeue(Some(&entries(&other, Some(&other))))
-        .unwrap();
-    assert_eq!(
-        record.provenance().unwrap().resubmit_changed(),
-        ["ADDED", "GONE", "MY_TOKEN"],
-        "a variable whose representation changed is not listed"
-    );
-
-    record.mark_stale().unwrap();
-    record.requeue(None).unwrap();
-    assert!(
-        record.provenance().unwrap().resubmit_changed().is_empty(),
-        "a resubmission that says nothing about its environment reports no change"
-    );
+    record.requeue().unwrap();
+    assert_eq!(record.provenance(), Some(&dirty));
 }
 
 #[test]
@@ -723,7 +664,7 @@ fn a_reaped_record_round_trips_its_rusage() {
     let mut record = record();
     record.mark_running().unwrap();
     record
-        .record_spawn(2_000, Process::new(123, None).unwrap(), BTreeMap::new())
+        .record_spawn(2_000, Process::new(123).unwrap(), BTreeMap::new())
         .unwrap();
     let usage = Rusage::new(4096, 1_500, 250);
     record
@@ -758,7 +699,7 @@ fn a_record_refuses_a_rusage_its_state_cannot_have() {
         "nor one that was running but not spawned"
     );
     queued
-        .record_spawn(1, Process::new(5, None).unwrap(), BTreeMap::new())
+        .record_spawn(1, Process::new(5).unwrap(), BTreeMap::new())
         .unwrap();
     assert!(
         queued

@@ -83,15 +83,13 @@ impl FromStr for JobId {
 ///    └─ daemon dies ─▶ stale ──resubmit──▶ queued
 /// ```
 ///
-/// A queued, paused or stale job can also be cancelled.
+/// A queued or stale job can also be cancelled.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum JobState {
     /// Waiting for CPUs.
     Queued,
-    /// Held back from starting until resumed.
-    Paused,
     /// Running, spawned by this daemon.
     Running,
     /// Exited with status 0.
@@ -105,7 +103,7 @@ pub enum JobState {
     Orphaned,
     /// An orphaned job whose process group ended; its exit status is unknown.
     Lost,
-    /// Was queued or paused when the daemon died; must be resubmitted.
+    /// Was queued when the daemon died; must be resubmitted.
     Stale,
 }
 
@@ -114,7 +112,6 @@ impl JobState {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Queued => "queued",
-            Self::Paused => "paused",
             Self::Running => "running",
             Self::Succeeded => "succeeded",
             Self::Failed => "failed",

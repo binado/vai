@@ -33,11 +33,10 @@ modules are private.
   `isError` results (rmcp reports malformed arguments that way); our own checks
   (`cpus`, targets, `tail` with `offset`) are JSON-RPC invalid-params errors.
 - **`provenance`** — `capture` builds the `Provenance` of a submission: the allowlist
-  (names, prefixes, and `VAI_ENV_ALLOW`) decides which values are kept in full and
-  which are SHA-256 hashed, and `git` runs as a subprocess in the cwd (`rev-parse HEAD`,
+  (names, prefixes, and `VAI_ENV_ALLOW`) decides which variables are kept, in full;
+  the others are dropped, and `git` runs as a subprocess in the cwd (`rev-parse HEAD`,
   `status --porcelain --untracked-files=no`, `diff HEAD` capped at 1 MiB). Not a
-  repository, no commit or no `git`: no checkout, no error. `resubmit` sends only the
-  environment part.
+  repository, no commit or no `git`: no checkout, no error.
 - **`input`** — `parse`: JSON Lines → `Vec<Command>`. Every line is parsed before any
   command is returned. Each line that is not blank (only ASCII whitespace) must be a
   JSON array of strings with at least one element; each argument is also checked with

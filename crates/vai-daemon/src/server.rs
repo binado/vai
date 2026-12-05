@@ -18,15 +18,15 @@ use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{Notify, watch};
 use tokio::task::JoinHandle;
 use vai_proto::{
-    Cancel, Clean, Handshake, JobId, JobRecord, JobState, LogRange, LogStream, Logs, Pause,
-    Process, Request, RequestError, Response, Resubmit, Resume, Show, Shutdown, Status, Submit,
-    SubmitSweep, Target, Wait,
+    Cancel, Clean, Handshake, JobId, JobRecord, JobState, LogRange, LogStream, Logs, Process,
+    Request, RequestError, Response, Resubmit, Show, Shutdown, Status, Submit, SubmitSweep, Target,
+    Wait,
 };
 
 use crate::environment::job_env;
 use crate::process::{self, GRACE};
 use crate::state::Cancellation;
-use crate::{End, Paths, State, StateError, Store, StoreError, schedule, watch as orphan};
+use crate::{End, Paths, State, StateError, Store, StoreError, schedule};
 
 /// How the daemon runs.
 #[derive(Clone, Debug)]
@@ -115,8 +115,6 @@ impl From<StateError> for RequestError {
             StateError::UnknownJob(id) => Self::UnknownTarget {
                 target: Target::Job(id),
             },
-            StateError::NotQueued { id, state } => Self::NotQueued { id, state },
-            StateError::NotPaused { id, state } => Self::NotPaused { id, state },
             StateError::NotStale { id, state } => Self::NotStale { id, state },
             StateError::NotFinal { id, state } => Self::NotFinal { id, state },
             other => Self::Internal {
@@ -553,8 +551,6 @@ impl Daemon {
             Request::Logs(logs) => self.logs(&logs),
             Request::Wait(wait) => self.wait(&wait).await,
             Request::Cancel(cancel) => self.cancel(&cancel),
-            Request::Pause(pause) => self.pause(&pause),
-            Request::Resume(resume) => self.resume(&resume),
             Request::Resubmit(resubmit) => self.resubmit(&resubmit),
             Request::Clean(clean) => self.clean(&clean),
             Request::Shutdown(shutdown) => self.shutdown(&shutdown).await,
@@ -701,36 +697,6 @@ impl Daemon {
         Ok(Response::Cancelled { ids })
     }
 
-    fn pause(&self, pause: &Pause) -> Result<Response, RequestError> {
-        let mut shared = self.lock();
-        let ids = shared.resolve(pause.targets())?;
-        // Every job is checked before any is paused, so a refusal changes
-        // nothing.
-        for id in &ids {
-            shared.state.check_pause(*id)?;
-        }
-        for id in &ids {
-            shared.state.pause(*id)?;
-            shared.changed(*id);
-        }
-        Ok(Response::Paused { ids })
-    }
-
-    fn resume(&self, resume: &Resume) -> Result<Response, RequestError> {
-        let mut shared = self.lock();
-        let ids = shared.resolve(resume.targets())?;
-        for id in &ids {
-            shared.state.check_resume(*id)?;
-        }
-        for id in &ids {
-            shared.state.resume(*id)?;
-            shared.changed(*id);
-        }
-        drop(shared);
-        self.wake.notify_one();
-        Ok(Response::Resumed { ids })
-    }
-
     fn resubmit(&self, resubmit: &Resubmit) -> Result<Response, RequestError> {
         let mut shared = self.lock();
         let ids = if resubmit.is_all_stale() {
@@ -749,9 +715,7 @@ impl Daemon {
             shared.state.check_resubmit(*id)?;
         }
         for id in &ids {
-            shared
-                .state
-                .resubmit(*id, resubmit.env().clone(), resubmit.provenance())?;
+            shared.state.resubmit(*id, resubmit.env().clone())?;
             shared.changed(*id);
         }
         drop(shared);
@@ -892,7 +856,7 @@ impl Daemon {
         // A cancelled job keeps its CPUs until its whole group is gone: the
         // leader may exit on SIGTERM while a descendant waits for SIGKILL.
         if self.lock().cancelling.contains(&id) {
-            process::until_group_gone(pgid).await;
+            process::until_group_gone(pgid, process::PROBE).await;
         }
         let (end, exit, rusage) = match reaped {
             Ok((status, rusage)) if status.success() => {
@@ -909,7 +873,8 @@ impl Daemon {
     }
 
     async fn orphan(self: Arc<Self>, id: JobId, process: Process) {
-        orphan::until_gone(process, self.config.group_probe).await;
+        let every = self.config.group_probe.unwrap_or(process::ORPHAN_PROBE);
+        process::until_group_gone(process.pid(), every).await;
         self.lock().end(id, End::Lost, None, None);
         self.wake.notify_one();
     }

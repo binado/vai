@@ -1,5 +1,4 @@
-//! Spawning jobs, signalling their process groups, and recognizing a job's
-//! process after the daemon restarts.
+//! Spawning jobs and signalling their process groups.
 
 use std::collections::BTreeMap;
 use std::io;
@@ -17,8 +16,12 @@ use crate::Store;
 /// How long a cancelled job has between SIGTERM and SIGKILL.
 pub(crate) const GRACE: Duration = Duration::from_secs(5);
 
+/// How often the group of an orphaned job, which the daemon cannot `wait` for,
+/// is probed.
+pub(crate) const ORPHAN_PROBE: Duration = Duration::from_secs(5);
+
 /// How often a process group is checked while it should be ending.
-const PROBE: Duration = Duration::from_millis(100);
+pub(crate) const PROBE: Duration = Duration::from_millis(100);
 
 /// Spawns `record`'s command with `env` and then `env_set` on top, leading its own process group, with
 /// standard input on `/dev/null` and its output appended to its log files.
@@ -44,9 +47,7 @@ pub(crate) fn spawn(
         .process_group(0)
         .spawn()?;
     let pid = child.id();
-    // A command that exits at once may be gone before its start time is read:
-    // it is then recognized by its group alone.
-    let process = Process::new(pid, start_time(pid)).map_err(io::Error::other)?;
+    let process = Process::new(pid).map_err(io::Error::other)?;
     Ok((child, process))
 }
 
@@ -116,10 +117,10 @@ pub(crate) async fn terminate(pgid: u32, grace: Duration) {
     signal_group(pgid, Signal::SIGKILL);
 }
 
-/// Returns once no process of group `pgid` is left.
-pub(crate) async fn until_group_gone(pgid: u32) {
+/// Returns once no process of group `pgid` is left, probing every `every`.
+pub(crate) async fn until_group_gone(pgid: u32, every: Duration) {
     while group_exists(pgid) {
-        tokio::time::sleep(PROBE).await;
+        tokio::time::sleep(every).await;
     }
 }
 
@@ -129,31 +130,4 @@ fn group(pgid: u32) -> Option<Pid> {
         .ok()
         .filter(|pgid| *pgid > 0)
         .map(Pid::from_raw)
-}
-
-/// When process `pid` started, in clock ticks since boot.
-#[cfg(target_os = "linux")]
-pub(crate) fn start_time(pid: u32) -> Option<u64> {
-    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-    // The command name, in parentheses, may hold spaces; fields after it are
-    // numbered from 3, and the start time is field 22.
-    let (_, fields) = stat.rsplit_once(')')?;
-    fields.split_whitespace().nth(19)?.parse().ok()
-}
-
-/// When process `pid` started, in microseconds since the Unix epoch.
-#[cfg(target_os = "macos")]
-pub(crate) fn start_time(pid: u32) -> Option<u64> {
-    use libproc::bsd_info::BSDInfo;
-    use libproc::proc_pid::pidinfo;
-
-    let info = pidinfo::<BSDInfo>(i32::try_from(pid).ok()?, 0).ok()?;
-    Some(info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec)
-}
-
-/// Unknown on other systems: a recorded process is recognized by its group
-/// alone.
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
-pub(crate) fn start_time(_pid: u32) -> Option<u64> {
-    None
 }

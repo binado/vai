@@ -52,16 +52,6 @@ pub enum Response {
         /// The jobs that were not final yet.
         ids: Vec<JobId>,
     },
-    /// The queued jobs now paused.
-    Paused {
-        /// Their ids.
-        ids: Vec<JobId>,
-    },
-    /// The paused jobs queued again.
-    Resumed {
-        /// Their ids.
-        ids: Vec<JobId>,
-    },
     /// The stale jobs queued again.
     Resubmitted {
         /// Their ids, unchanged.
@@ -122,24 +112,6 @@ pub enum RequestError {
         cpus: NonZeroU32,
         /// The whole budget.
         capacity: NonZeroU32,
-    },
-
-    /// Only queued jobs can be paused.
-    #[error("job {id} is {state}, not queued")]
-    NotQueued {
-        /// The job.
-        id: JobId,
-        /// Its state.
-        state: JobState,
-    },
-
-    /// Only paused jobs can be resumed.
-    #[error("job {id} is {state}, not paused")]
-    NotPaused {
-        /// The job.
-        id: JobId,
-        /// Its state.
-        state: JobState,
     },
 
     /// Only stale jobs can be resubmitted.

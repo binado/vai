@@ -26,4 +26,3 @@ thiserror = "2.0"
 vai-daemon = { version = "0.3.0", path = "../vai-daemon" }
 vai-exec = { version = "0.3.0", path = "../vai-exec" }
 vai-proto = { version = "0.3.0", path = "../vai-proto" }
-sha2 = "0.11.3"

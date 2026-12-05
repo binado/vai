@@ -22,10 +22,6 @@ pub enum Request {
     Wait(Wait),
     /// Cancel jobs.
     Cancel(Cancel),
-    /// Hold queued jobs back from starting.
-    Pause(Pause),
-    /// Queue paused jobs again.
-    Resume(Resume),
     /// Queue stale jobs again.
     Resubmit(Resubmit),
     /// Show one job's record.
@@ -393,42 +389,6 @@ impl Cancel {
     }
 }
 
-/// Queued jobs to hold back from starting.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct Pause {
-    targets: Vec<Target>,
-}
-
-impl Pause {
-    /// Pauses every job of `targets`.
-    pub fn new(targets: Vec<Target>) -> Self {
-        Self { targets }
-    }
-
-    /// The jobs and sweeps to pause.
-    pub fn targets(&self) -> &[Target] {
-        &self.targets
-    }
-}
-
-/// Paused jobs to queue again.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct Resume {
-    targets: Vec<Target>,
-}
-
-impl Resume {
-    /// Resumes every job of `targets`.
-    pub fn new(targets: Vec<Target>) -> Self {
-        Self { targets }
-    }
-
-    /// The jobs and sweeps to resume.
-    pub fn targets(&self) -> &[Target] {
-        &self.targets
-    }
-}
-
 /// Stale jobs to queue again, with the environment captured anew by the
 /// client.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -436,8 +396,6 @@ pub struct Resubmit {
     targets: Vec<Target>,
     all_stale: bool,
     env: BTreeMap<String, String>,
-    #[serde(default)]
-    provenance: Option<Provenance>,
 }
 
 impl Resubmit {
@@ -447,7 +405,6 @@ impl Resubmit {
             targets,
             all_stale: false,
             env,
-            provenance: None,
         }
     }
 
@@ -457,17 +414,7 @@ impl Resubmit {
             targets: Vec::new(),
             all_stale: true,
             env,
-            provenance: None,
         }
-    }
-
-    /// What the client captured of the new environment. Only its environment
-    /// is used: the daemon records which hashed variables differ from the
-    /// submission.
-    #[must_use]
-    pub fn with_provenance(mut self, provenance: Provenance) -> Self {
-        self.provenance = Some(provenance);
-        self
     }
 
     /// The jobs and sweeps named.
@@ -483,11 +430,6 @@ impl Resubmit {
     /// The environment the jobs run with.
     pub fn env(&self) -> &BTreeMap<String, String> {
         &self.env
-    }
-
-    /// The new environment as it is recorded.
-    pub fn provenance(&self) -> Option<&Provenance> {
-        self.provenance.as_ref()
     }
 }
 

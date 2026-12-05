@@ -24,10 +24,6 @@ pub enum ParseError {
     #[error("`{0}` cannot be the process id of a job")]
     Process(u32),
 
-    /// Not a SHA-256 hash.
-    #[error("`{0}` is not a SHA-256 hash: use 64 lowercase hexadecimal digits")]
-    Sha256(String),
-
     /// An argv without a program.
     #[error("a command needs at least a program")]
     EmptyArgv,

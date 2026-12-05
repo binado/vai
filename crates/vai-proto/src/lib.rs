@@ -22,11 +22,11 @@ pub use argv::Argv;
 pub use error::ParseError;
 pub use handshake::{Handshake, PROTOCOL_VERSION, VersionMismatch};
 pub use job::{JobId, JobState};
-pub use provenance::{EnvEntry, GitRecord, Provenance};
+pub use provenance::{GitRecord, Provenance};
 pub use record::{Exit, JobRecord, Process, Rusage, TransitionError};
 pub use request::{
-    Cancel, Clean, LogRange, LogStream, Logs, Pause, Request, Resubmit, Resume, Show, Shutdown,
-    Status, Submit, SubmitSweep, Wait,
+    Cancel, Clean, LogRange, LogStream, Logs, Request, Resubmit, Show, Shutdown, Status, Submit,
+    SubmitSweep, Wait,
 };
 pub use response::{RequestError, Response};
 pub use target::{SweepJob, SweepName, Target};

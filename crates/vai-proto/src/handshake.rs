@@ -4,7 +4,7 @@ use thiserror::Error;
 /// The version of the requests and responses. It changes only when they
 /// change incompatibly, so a client and a daemon of different releases still
 /// work together while it matches.
-pub const PROTOCOL_VERSION: u32 = 1;
+pub const PROTOCOL_VERSION: u32 = 2;
 
 /// The first message the daemon sends on every connection.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
