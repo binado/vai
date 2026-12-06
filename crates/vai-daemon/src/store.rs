@@ -4,9 +4,9 @@ use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 
 use thiserror::Error;
-use vai_proto::{JobId, JobRecord};
+use vai_api::{JobId, JobRecord};
 
-use crate::Paths;
+use vai_api::Paths;
 
 /// The job records and logs under the state directory. Files on disk are the
 /// source of truth: each record is replaced atomically, so a crash leaves

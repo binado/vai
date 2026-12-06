@@ -1,7 +1,7 @@
 use std::num::NonZeroU32;
 
+use vai_api::{Argv, JobId, JobRecord, Submit, Threads};
 use vai_daemon::job_env;
-use vai_proto::{Argv, JobId, JobRecord, Submit, Threads};
 
 fn record(cpus: u32, threads: Threads) -> JobRecord {
     let argv = Argv::new(vec!["true".to_owned()]).unwrap();

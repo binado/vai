@@ -1,41 +1,35 @@
 # vai (binary)
 
-The CLI: the daemon's client (every subcommand, `vai run` included), and the `vai daemon` process itself through `vai_daemon::serve`. All
+The CLI: a thin layer over `vai_api::Client` (every subcommand, `vai run` included, parses arguments and formats output), and the `vai daemon` process itself through `vai_daemon::serve`. All
 modules are private.
 
 ## Modules
 
 - **`cli`** — clap. `Cli` holds a `Command` subcommand. `RunArgs::input` resolves the
   positional (`None` or `-` is `Input::Stdin`). `cli::jobs` holds the daemon
-  subcommands' arguments, parsed with `vai-proto`'s `FromStr` types (`Target`,
+  subcommands' arguments, parsed with `vai-api`'s `FromStr` types (`Target`,
   `ArrayName`, `Threads`) and the private `duration` parser; `jobs::Settings` (cpus,
   threads, label, session) is flattened into both `submit` and `run`.
   `daemon --cpus` reads `VAI_CPUS`; the hidden `--detach` is what a client passes
   when it starts the daemon.
-- **`client`** — `Client`: a blocking `UnixStream`, one JSON line per request and per
-  answer. `connect` returns `None` when nothing listens, or when the daemon closes
-  the connection before its handshake (it is stopping); it checks the handshake's
-  protocol. `connect_or_start` spawns `vai daemon --detach` (stderr appended to
-  `daemon.log`) and retries with backoff for 5 s. `request` turns
-  `Response::Error` into `Error::Refused`, and a closed connection into
-  `Error::DaemonGone`.
-- **`commands`** — one function per daemon subcommand. `submit` (with `--array`, it reads stdin with `input::parse`, so a bad line or empty input submits nothing, and sends one `SubmitArray` through `queue_array`, which `run` uses too) and `resubmit`
-  capture the UTF-8 environment and the current directory, and `submit` its provenance. `wait` reconnects and
-  resends with the remaining timeout on `DaemonGone`; `logs --follow` asks the
-  daemon for the job's state and reads the log file itself every 200 ms.
+- **`commands`** — one function per daemon subcommand, each a few lines over
+  `vai_api::Client` (built by `client()`, which gives it this binary as the program that
+  starts the daemon) followed by formatting. `options` turns `jobs::Settings` into
+  `SubmitOptions` and warns about environment variables that are not UTF-8 (the library
+  leaves them out). `submit --array` reads stdin with `input::parse`, so a bad line or
+  empty input submits nothing. `logs --follow` is `Client::follow`. `daemon` without an
+  action runs `vai_daemon::serve` before any runtime exists (it builds its own); the other
+  actions are `Client::start_daemon` / `stop_daemon` / `is_running`, and `restart`
+  uses `signal_stop`, which works whatever protocol the old daemon speaks. The hidden
+  `daemon --state-dir` is what the client passes so that the daemon it starts uses the
+  client's `Paths`.
 - **`mcp`** — `vai mcp`: a server on the official `rmcp` SDK over stdio (`#[tool_router]`,
-  one tool per daemon request). Tokio runs only here, as a current-thread runtime;
-  the blocking `Client` is used from `spawn_blocking`. It creates a session id
+  one tool per daemon request), on the runtime `main` builds. It creates a session id
   (`mcp-<ms hex>-<pid>`), tags every submit with it and filters `status` by it.
-  `wait` caps its timeout, reconnects on `DaemonGone` and resumes. Targets arrive as
-  strings and are parsed with `vai-proto`. Bad arguments and daemon refusals are both
-  `isError` results (rmcp reports malformed arguments that way); our own checks
-  (`cpus`, targets, `tail` with `offset`) are JSON-RPC invalid-params errors.
-- **`provenance`** — `capture` builds the `Provenance` of a submission: the allowlist
-  (names, prefixes, and `VAI_ENV_ALLOW`) decides which variables are kept, in full;
-  the others are dropped, and `git` runs as a subprocess in the cwd (`rev-parse HEAD`,
-  `status --porcelain --untracked-files=no`, `diff HEAD` capped at 1 MiB). Not a
-  repository, no commit or no `git`: no checkout, no error.
+  `wait` caps its timeout. Targets arrive as strings and are parsed with `vai-api`.
+  Bad arguments and daemon refusals are both `isError` results (rmcp reports malformed
+  arguments that way); our own checks (`cpus`, targets, `tail` with `offset`) are
+  JSON-RPC invalid-params errors.
 - **`input`** — `read` takes the whole input; `parse`: JSON Lines → `Vec<Argv>`. Every line is parsed before any
   command is returned. Each line that is not blank (only ASCII whitespace) must be a
   JSON array of strings with at least one element; each argument must also be
@@ -43,16 +37,16 @@ modules are private.
   1-based line, counting blank lines, and the column for JSON errors.
 - **`shell`** — `quote`: argv as shell syntax with `shlex::try_quote`, for display only.
 - **`run`** — `vai run`: parse the input (empty: return, without the daemon), queue it as
-  the array `run-<pid>-<ms>`, wait on it in slices of 100 ms (reconnecting on
-  `DaemonGone`), then print each job's log files, read from the state directory in
+  the array `run-<pid>-<ms>`, wait on it in slices of 100 ms (`Client::wait` reconnects
+  by itself), then print each job's log files, read from the state directory in
   index order, and the failure lines. A `ctrlc` handler counts signals: the first makes
   the loop cancel the array, the second exits 130. The exit status is the first
   failed job's, in index order.
 - **`style`** — colors of messages on stderr and of `--help`. Every style goes through
   `console` with `for_stderr`, so `NO_COLOR` and non-terminals get plain text.
-- **`error`** — the CLI `Error`: input errors, and the
-  client's errors (`Connect`, `StartDaemon`, `DaemonGone`, `Version`, `Refused`, …).
-- **`main`** — dispatch on the subcommand. `Exit::Code` carries a subcommand's own exit
+- **`error`** — the CLI `Error`: input errors, the daemon's own errors, and
+  `Api(vai_api::Error)` for everything the client reports.
+- **`main`** — builds a current-thread tokio runtime and dispatches on the subcommand. `Exit::Code` carries a subcommand's own exit
   code (`wait` with a job that did not succeed, `daemon status` when none runs, `run`
   with its first failure). It contains no parsing rules.
 
@@ -90,6 +84,8 @@ CLI tests (`tests/cli.rs`) spawn the real binary against a `Home` (below) and fe
 JSON Lines on stdin or from a tempfile, covering the input contract and its errors,
 argv boundaries, output order, exit statuses, the shared budget, the array `run`
 leaves behind, interrupts, and usage errors.
+
+`tests/client.rs` tests `vai_api::Client` against a real daemon it starts with this binary (submit, wait, logs, follow, cancel, clean, start and stop); the fake-daemon tests are in `vai-api`.
 
 `tests/mcp.rs` spawns `vai mcp` with its own `XDG_STATE_HOME` and speaks JSON-RPC over its pipes, several sessions against one daemon.
 

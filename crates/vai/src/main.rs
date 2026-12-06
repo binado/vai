@@ -1,10 +1,8 @@
 mod cli;
-mod client;
 mod commands;
 mod error;
 mod input;
 mod mcp;
-mod provenance;
 mod run;
 mod shell;
 mod style;
@@ -33,17 +31,34 @@ fn main() {
 }
 
 fn run(cli: &Cli) -> Result<Exit, Error> {
-    match &cli.command {
-        Command::Run(args) => run::run(args),
-        Command::Submit(args) => commands::submit(args),
-        Command::Resubmit(args) => commands::resubmit(args),
-        Command::Ps(args) => commands::ps(args),
-        Command::Show(args) => commands::show(args),
-        Command::Logs(args) => commands::logs(args),
-        Command::Wait(args) => commands::wait(args),
-        Command::Cancel(args) => commands::cancel(args),
-        Command::Clean(args) => commands::clean(args),
-        Command::Daemon(args) => commands::daemon(args),
-        Command::Mcp => mcp::serve(),
+    // The daemon itself builds its own runtime.
+    if let Command::Daemon(args) = &cli.command
+        && args.action.is_none()
+    {
+        return commands::serve_daemon(args);
+    }
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(vai_api::Error::Socket)?;
+    runtime.block_on(dispatch(&cli.command))
+}
+
+async fn dispatch(command: &Command) -> Result<Exit, Error> {
+    match command {
+        Command::Run(args) => run::run(args).await,
+        Command::Submit(args) => commands::submit(args).await,
+        Command::Resubmit(args) => commands::resubmit(args).await,
+        Command::Ps(args) => commands::ps(args).await,
+        Command::Show(args) => commands::show(args).await,
+        Command::Logs(args) => commands::logs(args).await,
+        Command::Wait(args) => commands::wait(args).await,
+        Command::Cancel(args) => commands::cancel(args).await,
+        Command::Clean(args) => commands::clean(args).await,
+        Command::Daemon(args) => match &args.action {
+            Some(action) => commands::daemon(action, args).await,
+            None => unreachable!("served before the runtime"),
+        },
+        Command::Mcp => mcp::serve().await,
     }
 }

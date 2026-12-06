@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use clap::{Args, Parser, Subcommand};
 
-use vai_proto::{ArrayName, Target, Threads};
+use vai_api::{ArrayName, Target, Threads};
 
 /// Parsed `vai` command-line arguments.
 #[derive(Debug, Parser)]
@@ -242,6 +242,11 @@ pub mod jobs {
         /// Leave the terminal's session first; used when a client starts the daemon.
         #[arg(long, hide = true)]
         pub detach: bool,
+
+        /// Keep the daemon's files here, not in the user's state directory; passed by
+        /// clients that were given another one.
+        #[arg(long, hide = true, value_name = "DIR")]
+        pub state_dir: Option<PathBuf>,
     }
 
     /// What `vai daemon` does.

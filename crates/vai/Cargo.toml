@@ -23,7 +23,8 @@ tokio = { version = "1.47", features = ["rt"] }
 shlex = "2.0"
 thiserror = "2.0"
 vai-daemon = { version = "0.3.0", path = "../vai-daemon" }
-vai-proto = { version = "0.3.0", path = "../vai-proto" }
+vai-api = { version = "0.3.0", path = "../vai-api" }
 
 [dev-dependencies]
 tempfile = "3.20"
+tokio = { version = "1.47", features = ["macros", "rt", "time"] }

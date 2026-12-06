@@ -3,8 +3,9 @@ use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 
-use vai_daemon::{Paths, Store, StoreError};
-use vai_proto::{Argv, JobId, JobRecord, Submit};
+use vai_api::Paths;
+use vai_api::{Argv, JobId, JobRecord, Submit};
+use vai_daemon::{Store, StoreError};
 
 fn store() -> (tempfile::TempDir, Store) {
     let dir = tempfile::tempdir().unwrap();

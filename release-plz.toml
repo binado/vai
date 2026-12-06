@@ -14,11 +14,11 @@ git_release_enable = true
 git_release_name = "v{{ version }}"
 
 [[package]]
-name = "vai-proto"
+name = "vai-api"
 git_tag_enable = true
-git_tag_name = "vai-proto-v{{ version }}"
+git_tag_name = "vai-api-v{{ version }}"
 git_release_enable = true
-git_release_name = "vai-proto v{{ version }}"
+git_release_name = "vai-api v{{ version }}"
 
 [[package]]
 name = "vai-daemon"

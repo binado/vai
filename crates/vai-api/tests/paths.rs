@@ -1,8 +1,8 @@
 use std::ffi::OsStr;
 use std::path::Path;
 
-use vai_daemon::Paths;
-use vai_proto::JobId;
+use vai_api::JobId;
+use vai_api::Paths;
 
 #[test]
 fn the_environment_gives_a_vai_directory() {

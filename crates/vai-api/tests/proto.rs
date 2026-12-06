@@ -3,7 +3,7 @@ use std::num::NonZeroU32;
 use std::path::PathBuf;
 
 use serde_json::json;
-use vai_proto::{
+use vai_api::{
     Argv, Argvs, ArrayJob, ArrayName, Cancel, Clean, Exit, GitRecord, Handshake, JobId, JobRecord,
     JobState, LogRange, LogStream, Logs, ParseError, Process, Provenance, Request, RequestError,
     Response, Resubmit, Rusage, Show, Shutdown, Status, Submit, SubmitArray, Target, Threads, Wait,

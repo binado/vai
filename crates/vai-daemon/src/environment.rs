@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use vai_proto::{JobRecord, Threads};
+use vai_api::{JobRecord, Threads};
 
 /// The variables that tell numerical libraries how many threads to use.
 const THREAD_VARS: [&str; 5] = [

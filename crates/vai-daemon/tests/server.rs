@@ -7,12 +7,13 @@ use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
 use tokio::task::JoinHandle;
-use vai_daemon::{Config, DaemonError, Paths, Store, run};
-use vai_proto::{
+use vai_api::Paths;
+use vai_api::{
     Argv, Argvs, Cancel, Exit, Handshake, JobId, JobRecord, JobState, LogRange, LogStream, Logs,
     Process, Request, RequestError, Response, Resubmit, Show, Shutdown, Status, Submit,
     SubmitArray, Target, Threads, Wait,
 };
+use vai_daemon::{Config, DaemonError, Store, run};
 
 struct Daemon {
     dir: tempfile::TempDir,
