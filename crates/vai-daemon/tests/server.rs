@@ -257,6 +257,10 @@ async fn a_failing_or_unstartable_job_fails() {
     };
     let (text, _) = daemon.logs(stderr).await;
     assert!(text.starts_with("vai: failed to start:"), "{text}");
+    assert!(
+        text.contains("/no/such/program: command not found"),
+        "{text}"
+    );
     daemon.shut_down().await;
 }
 
