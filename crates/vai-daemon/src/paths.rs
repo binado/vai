@@ -1,6 +1,6 @@
-use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
+use etcetera::{BaseStrategy, choose_base_strategy};
 use thiserror::Error;
 use vai_proto::JobId;
 
@@ -15,7 +15,7 @@ pub struct Paths {
 #[derive(Debug, Error, Clone, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum PathsError {
-    /// Neither an absolute `XDG_STATE_HOME` nor an absolute `HOME` is set.
+    /// No home directory can be found.
     #[error("cannot find the state directory: set HOME or XDG_STATE_HOME to an absolute path")]
     NoHome,
 }
@@ -26,37 +26,20 @@ impl Paths {
         Self { root }
     }
 
-    /// The state directory from the process environment.
+    /// The state directory from the process environment: `vai` under the
+    /// user's state directory as `etcetera` finds it. That is an absolute
+    /// `$XDG_STATE_HOME`, else `~/.local/state`, on Linux and macOS alike
+    /// (the command line convention, not `~/Library`).
     ///
     /// # Errors
     ///
-    /// See [`Paths::from_vars`].
+    /// [`PathsError::NoHome`] when no home directory can be found.
     pub fn from_env() -> Result<Self, PathsError> {
-        Self::from_vars(
-            std::env::var_os("XDG_STATE_HOME").as_deref(),
-            std::env::var_os("HOME").as_deref(),
-        )
-    }
-
-    /// The state directory for these values of `XDG_STATE_HOME` and `HOME`.
-    /// A relative `XDG_STATE_HOME` is ignored, as the XDG specification says.
-    ///
-    /// # Errors
-    ///
-    /// [`PathsError::NoHome`] when neither gives an absolute directory.
-    pub fn from_vars(
-        xdg_state_home: Option<&OsStr>,
-        home: Option<&OsStr>,
-    ) -> Result<Self, PathsError> {
-        fn absolute(value: Option<&OsStr>) -> Option<&Path> {
-            value.map(Path::new).filter(|path| path.is_absolute())
-        }
-        if let Some(state) = absolute(xdg_state_home) {
-            return Ok(Self::new(state.join("vai")));
-        }
-        absolute(home)
-            .map(|home| Self::new(home.join(".local/state/vai")))
-            .ok_or(PathsError::NoHome)
+        let state = choose_base_strategy()
+            .ok()
+            .and_then(|strategy| strategy.state_dir())
+            .ok_or(PathsError::NoHome)?;
+        Ok(Self::new(state.join("vai")))
     }
 
     /// The state directory itself.

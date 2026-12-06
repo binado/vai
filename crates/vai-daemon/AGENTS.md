@@ -29,8 +29,7 @@ and `wait4` (reaping a job's leader with its rusage; `nix` does not expose `wait
 - **`environment`** — `job_env(&JobRecord)`: the variables vai sets for a job (thread variables per `threads`, `CUDA_VISIBLE_DEVICES`, `VAI_JOB_ID`); pure. The server computes them at spawn, `process::spawn` applies them over the submitted environment, and they are recorded in the job's `env_set` with the process. It also sets `VAI_SWEEP` and `VAI_SWEEP_INDEX` for a sweep job.
 - **`paths`** — `Paths`: `$XDG_STATE_HOME/vai` (absolute only) or
   `~/.local/state/vai`, and the files under it (`vai.sock`, `daemon.lock`,
-  `daemon.log`, `next_id`, `jobs/<id>/{meta.json,stdout.log,stderr.log}`). `from_vars` is pure; `from_env` reads the process
-  environment.
+  `daemon.log`, `next_id`, `jobs/<id>/{meta.json,stdout.log,stderr.log}`). `from_env` finds the directory with `etcetera`'s base strategy (XDG on Linux and macOS, so `~/.local/state` there too) and reads the process environment; tests use `new`.
 - **`store`** — `Store`: creates the directories (0700), writes `meta.json` and
   `next_id` atomically (`.partial`, fsync, rename), `scan`s records back (skipping
   and reporting bad ones), `remove`s a job's directory (record first) and opens the logs for appending.
@@ -57,7 +56,7 @@ GPUs and provenance. Add each with its tests, following `DESIGN.md`.
 ## Testing
 
 `tests/schedule.rs` drives `State` and `schedule` directly, `restore` with a fake
-`alive`; `tests/paths.rs` calls `Paths::from_vars`, never mutating the process
+`alive`; `tests/paths.rs` uses `Paths::new`, never mutating the process
 environment; `tests/store.rs` uses a tempdir. `tests/server.rs` runs `run` in-process
 on a tempdir under `/tmp` (short socket paths) with a short grace and group probe,
 and talks to it over the socket; its restart test writes the records a dead daemon

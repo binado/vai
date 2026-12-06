@@ -53,13 +53,8 @@ pub(crate) fn spawn(
 
 /// Reaps `child`, blocking the calling thread until it exits: its exit
 /// status, and what it used.
-pub(crate) fn reap(mut child: Child) -> io::Result<(ExitStatus, Rusage)> {
-    let usage = loop {
-        match child.wait4() {
-            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
-            result => break result?,
-        }
-    };
+pub(crate) fn reap(child: Child) -> io::Result<(ExitStatus, Rusage)> {
+    let usage = child.wait4()?;
     let micros = |time: Duration| u64::try_from(time.as_micros()).unwrap_or(u64::MAX);
     let rusage = Rusage::new(
         usage.rusage.maxrss,

@@ -10,7 +10,7 @@ jobs:
   test:
     strategy:
       matrix:
-        rust: ["1.88", stable]
+        rust: ["1.95", stable]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
