@@ -38,7 +38,7 @@ I/O and the CLI crates, so every client can use it. Check with
   quoting APIs are deprecated for security).
 - The input contract (JSON Lines of argv arrays, blank lines skipped, every line
   checked before anything runs) is shared with axes; change it only together.
-- Do not re-read raw CLI flags in `main.rs`; resolve them in `RunArgs::input` and `RunArgs::mode`.
+- Do not re-read raw CLI flags in `main.rs`; resolve them in `RunArgs::input`.
 
 ## Commands
 
