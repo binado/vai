@@ -51,7 +51,7 @@ impl From<Argv> for Vec<String> {
     }
 }
 
-/// The commands of a sweep: at least one.
+/// The commands of an array: at least one.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(try_from = "Vec<Argv>", into = "Vec<Argv>")]
 pub struct Argvs(Vec<Argv>);
@@ -61,10 +61,10 @@ impl Argvs {
     ///
     /// # Errors
     ///
-    /// [`ParseError::EmptySweep`] when `argvs` is empty.
+    /// [`ParseError::EmptyArray`] when `argvs` is empty.
     pub fn new(argvs: Vec<Argv>) -> Result<Self, ParseError> {
         if argvs.is_empty() {
-            return Err(ParseError::EmptySweep);
+            return Err(ParseError::EmptyArray);
         }
         Ok(Self(argvs))
     }

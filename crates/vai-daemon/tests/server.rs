@@ -11,7 +11,7 @@ use vai_daemon::{Config, DaemonError, Paths, Store, run};
 use vai_proto::{
     Argv, Argvs, Cancel, Exit, Handshake, JobId, JobRecord, JobState, LogRange, LogStream, Logs,
     Process, Request, RequestError, Response, Resubmit, Show, Shutdown, Status, Submit,
-    SubmitSweep, Target, Threads, Wait,
+    SubmitArray, Target, Threads, Wait,
 };
 
 struct Daemon {
@@ -719,16 +719,16 @@ async fn a_queued_job_has_set_no_variables() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_sweep_that_cannot_be_stored_leaves_nothing_on_disk() {
+async fn a_array_that_cannot_be_stored_leaves_nothing_on_disk() {
     let (dir, paths) = temp();
     let daemon = start_in(dir, paths, 1).await;
     // A file where the second job's directory goes makes storing it fail
     // after the first job was written.
     let blocker = daemon.paths.job(JobId::new(2));
     std::fs::write(&blocker, "").unwrap();
-    let sweep = |name: &str| {
+    let array = |name: &str| {
         let argvs = vec![Argv::new(vec!["true".to_owned()]).unwrap(); 2];
-        Request::SubmitSweep(SubmitSweep {
+        Request::SubmitArray(SubmitArray {
             name: name.parse().unwrap(),
             argvs: Argvs::new(argvs).unwrap(),
             cwd: PathBuf::from("/"),
@@ -741,7 +741,7 @@ async fn a_sweep_that_cannot_be_stored_leaves_nothing_on_disk() {
         })
     };
 
-    let response = daemon.request(sweep("grid")).await;
+    let response = daemon.request(array("grid")).await;
     assert!(
         matches!(
             response,
@@ -762,7 +762,7 @@ async fn a_sweep_that_cannot_be_stored_leaves_nothing_on_disk() {
     );
 
     std::fs::remove_file(&blocker).unwrap();
-    let Response::SweepSubmitted { ids, .. } = daemon.request(sweep("grid")).await else {
+    let Response::ArraySubmitted { ids, .. } = daemon.request(array("grid")).await else {
         panic!("the retry was refused");
     };
     assert_eq!(ids, [JobId::new(3), JobId::new(4)], "ids are not reused");

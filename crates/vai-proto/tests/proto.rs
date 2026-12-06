@@ -4,10 +4,9 @@ use std::path::PathBuf;
 
 use serde_json::json;
 use vai_proto::{
-    Argv, Argvs, Cancel, Clean, Exit, GitRecord, Handshake, JobId, JobRecord, JobState, LogRange,
-    LogStream, Logs, ParseError, Process, Provenance, Request, RequestError, Response, Resubmit,
-    Rusage, Show, Shutdown, Status, Submit, SubmitSweep, SweepJob, SweepName, Target, Threads,
-    Wait,
+    Argv, Argvs, ArrayJob, ArrayName, Cancel, Clean, Exit, GitRecord, Handshake, JobId, JobRecord,
+    JobState, LogRange, LogStream, Logs, ParseError, Process, Provenance, Request, RequestError,
+    Response, Resubmit, Rusage, Show, Shutdown, Status, Submit, SubmitArray, Target, Threads, Wait,
 };
 
 fn argv(words: &[&str]) -> Argv {
@@ -74,17 +73,17 @@ fn final_states_and_reservations_follow_the_state_diagram() {
 // Targets
 
 #[test]
-fn targets_parse_ids_sweep_jobs_and_sweeps() {
+fn targets_parse_ids_array_jobs_and_arrays() {
     assert_eq!("12".parse(), Ok(Target::Job(JobId::new(12))));
 
-    let Ok(Target::SweepJob(job)) = "grid-1.3".parse() else {
-        panic!("not a sweep job");
+    let Ok(Target::ArrayJob(job)) = "grid-1.3".parse() else {
+        panic!("not an array job");
     };
-    assert_eq!(job.sweep().as_str(), "grid-1");
+    assert_eq!(job.array().as_str(), "grid-1");
     assert_eq!(job.index(), 3);
 
-    let Ok(Target::Sweep(name)) = "grid_a".parse() else {
-        panic!("not a sweep");
+    let Ok(Target::Array(name)) = "grid_a".parse() else {
+        panic!("not an array");
     };
     assert_eq!(name.as_str(), "grid_a");
 
@@ -110,15 +109,15 @@ fn malformed_targets_are_errors() {
 }
 
 #[test]
-fn sweep_names_are_safe_file_names_and_never_ids() {
+fn array_names_are_safe_file_names_and_never_ids() {
     for text in ["", "123", "a.b", "a/b", "..", "a b", "é"] {
         assert_eq!(
-            text.parse::<SweepName>(),
-            Err(ParseError::SweepName(text.to_owned())),
+            text.parse::<ArrayName>(),
+            Err(ParseError::ArrayName(text.to_owned())),
             "{text:?}"
         );
     }
-    assert!("1st-run_2".parse::<SweepName>().is_ok());
+    assert!("1st-run_2".parse::<ArrayName>().is_ok());
 }
 
 // Threads
@@ -195,8 +194,8 @@ fn a_submit_without_optional_fields_gets_one_cpu_and_auto_threads() {
 }
 
 #[test]
-fn a_sweep_submit_round_trips_and_makes_one_submit_per_argv() {
-    let sweep = SubmitSweep {
+fn a_array_submit_round_trips_and_makes_one_submit_per_argv() {
+    let array = SubmitArray {
         name: "grid".parse().unwrap(),
         argvs: Argvs::new(vec![argv(&["a"]), argv(&["b", "c"])]).unwrap(),
         cwd: work(),
@@ -207,14 +206,14 @@ fn a_sweep_submit_round_trips_and_makes_one_submit_per_argv() {
         session: Some("s1".to_owned()),
         provenance: None,
     };
-    let request = Request::SubmitSweep(sweep.clone());
+    let request = Request::SubmitArray(array.clone());
 
     let value = round_trip(&request);
 
-    assert_eq!(value["type"], "submit_sweep");
+    assert_eq!(value["type"], "submit_array");
     assert_eq!(value["name"], "grid");
     assert_eq!(value["argvs"], json!([["a"], ["b", "c"]]));
-    let submits = sweep.submits();
+    let submits = array.submits();
     assert_eq!(submits.len(), 2);
     assert_eq!(submits[1].argv, argv(&["b", "c"]));
     assert_eq!(submits[1].cpus.get(), 3);
@@ -223,10 +222,10 @@ fn a_sweep_submit_round_trips_and_makes_one_submit_per_argv() {
 }
 
 #[test]
-fn an_empty_sweep_or_a_bad_name_is_rejected_when_read() {
-    assert_eq!(Argvs::new(Vec::new()), Err(ParseError::EmptySweep));
+fn an_empty_array_or_a_bad_name_is_rejected_when_read() {
+    assert_eq!(Argvs::new(Vec::new()), Err(ParseError::EmptyArray));
     let base = json!({
-        "type": "submit_sweep", "name": "grid", "argvs": [["a"]],
+        "type": "submit_array", "name": "grid", "argvs": [["a"]],
         "cwd": "/", "env": {}, "cpus": 1, "threads": "auto",
         "label": null, "session": null,
     });
@@ -366,15 +365,15 @@ fn a_record_starts_queued_with_what_was_submitted() {
 }
 
 #[test]
-fn a_record_in_a_sweep_round_trips() {
-    let job = SweepJob::new("grid".parse().unwrap(), 3);
-    let record = record().in_sweep(job);
-    assert_eq!(record.sweep().map(SweepName::as_str), Some("grid"));
+fn a_record_in_a_array_round_trips() {
+    let job = ArrayJob::new("grid".parse().unwrap(), 3);
+    let record = record().in_array(job);
+    assert_eq!(record.array().map(ArrayName::as_str), Some("grid"));
     assert_eq!(record.index(), Some(3));
 
     let value = serde_json::to_value(&record).unwrap();
     assert_eq!(
-        (&value["sweep"], &value["index"]),
+        (&value["array"], &value["index"]),
         (&json!("grid"), &json!(3))
     );
     let back: JobRecord = serde_json::from_value(value).unwrap();
@@ -382,15 +381,15 @@ fn a_record_in_a_sweep_round_trips() {
 }
 
 #[test]
-fn a_record_with_a_sweep_but_no_index_or_the_reverse_is_rejected() {
+fn a_record_with_a_array_but_no_index_or_the_reverse_is_rejected() {
     let base = serde_json::to_value(record()).unwrap();
-    for (field, value) in [("sweep", json!("grid")), ("index", json!(0))] {
+    for (field, value) in [("array", json!("grid")), ("index", json!(0))] {
         let mut bad = base.clone();
         bad[field] = value;
         assert!(serde_json::from_value::<JobRecord>(bad).is_err(), "{field}");
     }
     let mut bad = base;
-    bad["sweep"] = json!("12");
+    bad["array"] = json!("12");
     bad["index"] = json!(0);
     assert!(
         serde_json::from_value::<JobRecord>(bad).is_err(),
@@ -437,13 +436,13 @@ fn responses_round_trip() {
     let value = response_round_trip(&Response::Submitted { id });
     assert_eq!(value, json!({"type": "submitted", "id": 5}));
 
-    let value = response_round_trip(&Response::SweepSubmitted {
-        sweep: "grid".parse().unwrap(),
+    let value = response_round_trip(&Response::ArraySubmitted {
+        array: "grid".parse().unwrap(),
         ids: vec![id, JobId::new(6)],
     });
     assert_eq!(
         value,
-        json!({"type": "sweep_submitted", "sweep": "grid", "ids": [5, 6]})
+        json!({"type": "array_submitted", "array": "grid", "ids": [5, 6]})
     );
     response_round_trip(&Response::Jobs {
         jobs: vec![record()],
@@ -499,7 +498,7 @@ fn errors_travel_with_their_kind_and_say_what_is_wrong() {
     let unknown = RequestError::UnknownTarget {
         target: "grid".parse().unwrap(),
     };
-    assert_eq!(unknown.to_string(), "there is no job or sweep `grid`");
+    assert_eq!(unknown.to_string(), "there is no job or array `grid`");
     response_round_trip(&unknown.into());
 }
 

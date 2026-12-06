@@ -9,8 +9,8 @@ use std::time::{Duration, Instant};
 use serde_json::json;
 use vai_daemon::{Config, DaemonError, Paths, serve, signal_stop};
 use vai_proto::{
-    Argv, Argvs, Cancel, Clean, JobRecord, JobState, LogRange, LogStream, Logs, Request, Response,
-    Resubmit, Show, Shutdown, Status, Submit, SubmitSweep, SweepName, Target, Wait,
+    Argv, Argvs, ArrayName, Cancel, Clean, JobRecord, JobState, LogRange, LogStream, Logs, Request,
+    Response, Resubmit, Show, Shutdown, Status, Submit, SubmitArray, Target, Wait,
 };
 
 use crate::cli::jobs;
@@ -64,8 +64,8 @@ pub(crate) fn shown(argv: &Argv) -> String {
 }
 
 pub fn submit(args: &jobs::Submit) -> Result<Exit, Error> {
-    if let Some(name) = &args.sweep {
-        return submit_sweep(args, name);
+    if let Some(name) = &args.array {
+        return submit_array(args, name);
     }
     let argv = Argv::new(args.argv.clone())?;
     let cwd = std::env::current_dir().map_err(Error::CurrentDir)?;
@@ -88,7 +88,7 @@ pub fn submit(args: &jobs::Submit) -> Result<Exit, Error> {
     Ok(Exit::Success)
 }
 
-fn submit_sweep(args: &jobs::Submit, name: &SweepName) -> Result<Exit, Error> {
+fn submit_array(args: &jobs::Submit, name: &ArrayName) -> Result<Exit, Error> {
     let mut bytes = Vec::new();
     io::stdin()
         .lock()
@@ -106,7 +106,7 @@ fn submit_sweep(args: &jobs::Submit, name: &SweepName) -> Result<Exit, Error> {
         .collect::<Result<Vec<_>, _>>()?;
     let cwd = std::env::current_dir().map_err(Error::CurrentDir)?;
     let env = environment();
-    let sweep = SubmitSweep {
+    let array = SubmitArray {
         name: name.clone(),
         argvs: Argvs::new(argvs)?,
         provenance: Some(provenance::capture(&cwd, &env)),
@@ -118,11 +118,11 @@ fn submit_sweep(args: &jobs::Submit, name: &SweepName) -> Result<Exit, Error> {
         session: args.session.clone(),
     };
     let mut client = Client::connect_or_start(&paths()?)?;
-    match client.request(&Request::SubmitSweep(sweep))? {
-        Response::SweepSubmitted { sweep, ids } if args.json => {
-            println!("{}", json!({ "sweep": sweep, "ids": ids }));
+    match client.request(&Request::SubmitArray(array))? {
+        Response::ArraySubmitted { array, ids } if args.json => {
+            println!("{}", json!({ "array": array, "ids": ids }));
         }
-        Response::SweepSubmitted { ids, .. } => {
+        Response::ArraySubmitted { ids, .. } => {
             for id in ids {
                 println!("{id}");
             }
@@ -172,8 +172,8 @@ fn print_table(jobs: &[JobRecord]) -> Result<(), Error> {
                 job.id().to_string(),
                 job.state().to_string(),
                 job.cpus().to_string(),
-                match (job.sweep(), job.index()) {
-                    (Some(sweep), Some(index)) => format!("{sweep}.{index}"),
+                match (job.array(), job.index()) {
+                    (Some(array), Some(index)) => format!("{array}.{index}"),
                     _ => String::new(),
                 },
                 job.label().unwrap_or("").to_owned(),
@@ -181,7 +181,7 @@ fn print_table(jobs: &[JobRecord]) -> Result<(), Error> {
             ]
         })
         .collect();
-    let header = ["ID", "STATE", "CPUS", "SWEEP", "LABEL", "COMMAND"].map(str::to_owned);
+    let header = ["ID", "STATE", "CPUS", "ARRAY", "LABEL", "COMMAND"].map(str::to_owned);
     let mut widths = [0; 5];
     for row in std::iter::once(&header).chain(&rows) {
         for (width, cell) in widths.iter_mut().zip(row) {

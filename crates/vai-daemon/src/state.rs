@@ -3,7 +3,7 @@ use std::num::NonZeroU32;
 
 use thiserror::Error;
 use vai_proto::{
-    Exit, JobId, JobRecord, JobState, Process, Rusage, Submit, SweepJob, SweepName, Target,
+    ArrayJob, ArrayName, Exit, JobId, JobRecord, JobState, Process, Rusage, Submit, Target,
     TransitionError,
 };
 
@@ -19,8 +19,8 @@ pub struct State {
     next_id: JobId,
     jobs: BTreeMap<JobId, Job>,
     queued: BTreeSet<JobId>,
-    /// Each sweep's jobs by index, from 0.
-    sweeps: BTreeMap<SweepName, BTreeMap<usize, JobId>>,
+    /// Each array's jobs by index, from 0.
+    arrays: BTreeMap<ArrayName, BTreeMap<usize, JobId>>,
 }
 
 /// One job: its record, and the environment it runs with while the daemon
@@ -107,8 +107,8 @@ pub enum StateError {
     #[error("there is no job {0}")]
     UnknownJob(JobId),
 
-    /// No job or sweep has this name.
-    #[error("there is no job or sweep `{0}`")]
+    /// No job or array has this name.
+    #[error("there is no job or array `{0}`")]
     UnknownTarget(Target),
 
     /// The job holds no reservation, so it cannot end that way.
@@ -129,13 +129,13 @@ pub enum StateError {
         state: JobState,
     },
 
-    /// A sweep with this name exists already.
-    #[error("there is a sweep named `{0}` already")]
-    SweepExists(SweepName),
+    /// An array with this name exists already.
+    #[error("there is an array named `{0}` already")]
+    ArrayExists(ArrayName),
 
-    /// A sweep needs at least one job.
-    #[error("a sweep needs at least one job")]
-    EmptySweep,
+    /// An array needs at least one job.
+    #[error("an array needs at least one job")]
+    EmptyArray,
 
     /// Only final jobs can be forgotten.
     #[error("job {id} is {state}, not finished")]
@@ -164,7 +164,7 @@ impl State {
             next_id: JobId::new(1),
             jobs: BTreeMap::new(),
             queued: BTreeSet::new(),
-            sweeps: BTreeMap::new(),
+            arrays: BTreeMap::new(),
         }
     }
 
@@ -212,9 +212,9 @@ impl State {
         }
         for job in state.jobs.values() {
             let record = job.record();
-            if let (Some(name), Some(index)) = (record.sweep(), record.index()) {
+            if let (Some(name), Some(index)) = (record.array(), record.index()) {
                 state
-                    .sweeps
+                    .arrays
                     .entry(name.clone())
                     .or_default()
                     .insert(index, record.id());
@@ -263,26 +263,26 @@ impl State {
         Ok(id)
     }
 
-    /// Queues the jobs `submits` as the sweep `name`, in order: the job at
+    /// Queues the jobs `submits` as the array `name`, in order: the job at
     /// position `i` has index `i`. Nothing is queued when it fails.
     ///
     /// # Errors
     ///
-    /// [`StateError::EmptySweep`], [`StateError::SweepExists`] (even when
-    /// every job of the earlier sweep is final), [`StateError::TooLarge`] for
+    /// [`StateError::EmptyArray`], [`StateError::ArrayExists`] (even when
+    /// every job of the earlier array is final), [`StateError::TooLarge`] for
     /// the first job that needs more CPUs than the capacity, or
     /// [`StateError::IdsExhausted`].
-    pub fn submit_sweep(
+    pub fn submit_array(
         &mut self,
-        name: &SweepName,
+        name: &ArrayName,
         submits: &[Submit],
         now_ms: u64,
     ) -> Result<Vec<JobId>, StateError> {
         if submits.is_empty() {
-            return Err(StateError::EmptySweep);
+            return Err(StateError::EmptyArray);
         }
-        if self.sweeps.contains_key(name) {
-            return Err(StateError::SweepExists(name.clone()));
+        if self.arrays.contains_key(name) {
+            return Err(StateError::ArrayExists(name.clone()));
         }
         for submit in submits {
             self.check_fits(submit.cpus)?;
@@ -293,10 +293,10 @@ impl State {
             ids.push(next);
             next = next.next().ok_or(StateError::IdsExhausted)?;
         }
-        let mut sweep = BTreeMap::new();
+        let mut array = BTreeMap::new();
         for (index, (submit, id)) in submits.iter().zip(&ids).enumerate() {
             let record =
-                JobRecord::queued(*id, submit, now_ms).in_sweep(SweepJob::new(name.clone(), index));
+                JobRecord::queued(*id, submit, now_ms).in_array(ArrayJob::new(name.clone(), index));
             self.jobs.insert(
                 *id,
                 Job {
@@ -305,10 +305,10 @@ impl State {
                 },
             );
             self.queued.insert(*id);
-            sweep.insert(index, *id);
+            array.insert(index, *id);
         }
         self.next_id = next;
-        self.sweeps.insert(name.clone(), sweep);
+        self.arrays.insert(name.clone(), array);
         Ok(ids)
     }
 
@@ -339,20 +339,20 @@ impl State {
     ///
     /// # Errors
     ///
-    /// [`StateError::UnknownTarget`] when no job or sweep matches. A sweep
+    /// [`StateError::UnknownTarget`] when no job or array matches. An array
     /// resolves to its jobs in index order.
     pub fn resolve(&self, target: &Target) -> Result<Vec<JobId>, StateError> {
         let found = match target {
             Target::Job(id) => self.jobs.contains_key(id).then(|| vec![*id]),
-            Target::SweepJob(job) => self
-                .sweeps
-                .get(job.sweep())
-                .and_then(|sweep| sweep.get(&job.index()))
+            Target::ArrayJob(job) => self
+                .arrays
+                .get(job.array())
+                .and_then(|array| array.get(&job.index()))
                 .map(|id| vec![*id]),
-            Target::Sweep(name) => self
-                .sweeps
+            Target::Array(name) => self
+                .arrays
                 .get(name)
-                .map(|sweep| sweep.values().copied().collect()),
+                .map(|array| array.values().copied().collect()),
         };
         found.ok_or_else(|| StateError::UnknownTarget(target.clone()))
     }
@@ -479,7 +479,7 @@ impl State {
             .collect()
     }
 
-    /// Forgets the final jobs `ids`. Their ids are not reused. A sweep that
+    /// Forgets the final jobs `ids`. Their ids are not reused. An array that
     /// loses its last job is forgotten too, so its name can be submitted again.
     ///
     /// # Errors
@@ -500,12 +500,12 @@ impl State {
             let Some(job) = self.jobs.remove(id) else {
                 continue;
             };
-            if let (Some(name), Some(index)) = (job.record.sweep(), job.record.index())
-                && let Some(sweep) = self.sweeps.get_mut(name)
+            if let (Some(name), Some(index)) = (job.record.array(), job.record.index())
+                && let Some(array) = self.arrays.get_mut(name)
             {
-                sweep.remove(&index);
-                if sweep.is_empty() {
-                    self.sweeps.remove(name);
+                array.remove(&index);
+                if array.is_empty() {
+                    self.arrays.remove(name);
                 }
             }
         }
@@ -513,7 +513,7 @@ impl State {
     }
 
     /// Forgets the queued job `id`, which was just submitted and could not be
-    /// stored. Its id is not reused. A sweep that loses its last job is
+    /// stored. Its id is not reused. An array that loses its last job is
     /// forgotten too, so its name can be submitted again.
     pub(crate) fn withdraw(&mut self, id: JobId) {
         let Some(job) = self.jobs.get(&id) else {
@@ -522,12 +522,12 @@ impl State {
         if job.state() != JobState::Queued {
             return;
         }
-        if let (Some(name), Some(index)) = (job.record.sweep(), job.record.index())
-            && let Some(sweep) = self.sweeps.get_mut(name)
+        if let (Some(name), Some(index)) = (job.record.array(), job.record.index())
+            && let Some(array) = self.arrays.get_mut(name)
         {
-            sweep.remove(&index);
-            if sweep.is_empty() {
-                self.sweeps.remove(name);
+            array.remove(&index);
+            if array.is_empty() {
+                self.arrays.remove(name);
             }
         }
         self.jobs.remove(&id);

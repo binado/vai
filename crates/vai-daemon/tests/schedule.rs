@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use serde_json::json;
 use vai_daemon::{Cancellation, End, State, StateError, schedule};
-use vai_proto::{Argv, Exit, JobId, JobRecord, JobState, Process, Submit, SweepName, Target};
+use vai_proto::{Argv, ArrayName, Exit, JobId, JobRecord, JobState, Process, Submit, Target};
 
 fn cpus(n: u32) -> NonZeroU32 {
     NonZeroU32::new(n).unwrap()
@@ -451,21 +451,21 @@ fn resubmitting_is_refused_before_anything_changes_when_a_job_no_longer_fits() {
     assert_eq!(job_state(&state, JobId::new(1)), JobState::Stale);
 }
 
-// Sweeps
+// Arrays
 
-fn name(text: &str) -> SweepName {
+fn name(text: &str) -> ArrayName {
     text.parse().unwrap()
 }
 
-fn submit_sweep(state: &mut State, sweep: &str, jobs: usize) -> Vec<JobId> {
+fn submit_array(state: &mut State, array: &str, jobs: usize) -> Vec<JobId> {
     let submits = vec![request(1); jobs];
-    state.submit_sweep(&name(sweep), &submits, 0).unwrap()
+    state.submit_array(&name(array), &submits, 0).unwrap()
 }
 
 #[test]
-fn sweep_jobs_are_scheduled_like_any_other_jobs() {
+fn array_jobs_are_scheduled_like_any_other_jobs() {
     let mut state = state(2);
-    submit_sweep(&mut state, "grid", 3);
+    submit_array(&mut state, "grid", 3);
     let other = submit(&mut state, 1).unwrap();
 
     assert_eq!(started(&mut state), [1, 2]);
@@ -478,11 +478,11 @@ fn sweep_jobs_are_scheduled_like_any_other_jobs() {
 }
 
 #[test]
-fn a_sweep_job_larger_than_the_budget_is_refused_and_nothing_is_queued() {
+fn a_array_job_larger_than_the_budget_is_refused_and_nothing_is_queued() {
     let mut state = state(2);
     let submits = [request(1), request(3)];
     assert_eq!(
-        state.submit_sweep(&name("grid"), &submits, 0),
+        state.submit_array(&name("grid"), &submits, 0),
         Err(StateError::TooLarge {
             cpus: cpus(3),
             capacity: cpus(2)
@@ -493,31 +493,31 @@ fn a_sweep_job_larger_than_the_budget_is_refused_and_nothing_is_queued() {
 }
 
 #[test]
-fn a_sweep_needs_a_new_name_and_at_least_one_job() {
+fn a_array_needs_a_new_name_and_at_least_one_job() {
     let mut state = state(2);
     assert_eq!(
-        state.submit_sweep(&name("grid"), &[], 0),
-        Err(StateError::EmptySweep)
+        state.submit_array(&name("grid"), &[], 0),
+        Err(StateError::EmptyArray)
     );
-    submit_sweep(&mut state, "grid", 1);
+    submit_array(&mut state, "grid", 1);
     assert_eq!(
-        state.submit_sweep(&name("grid"), &[request(1)], 0),
-        Err(StateError::SweepExists(name("grid")))
+        state.submit_array(&name("grid"), &[request(1)], 0),
+        Err(StateError::ArrayExists(name("grid")))
     );
 }
 
 #[test]
-fn sweep_targets_resolve_by_index_from_zero() {
+fn array_targets_resolve_by_index_from_zero() {
     let mut state = state(4);
-    let ids = submit_sweep(&mut state, "grid", 3);
+    let ids = submit_array(&mut state, "grid", 3);
     let single = submit(&mut state, 1).unwrap();
 
     let record = state.job(ids[1]).unwrap().record();
     assert_eq!(
-        (record.sweep(), record.index()),
+        (record.array(), record.index()),
         (Some(&name("grid")), Some(1))
     );
-    assert!(state.job(single).unwrap().record().sweep().is_none());
+    assert!(state.job(single).unwrap().record().array().is_none());
 
     let resolve = |text: &str| state.resolve(&text.parse().unwrap());
     assert_eq!(resolve("grid"), Ok(ids.clone()));
@@ -527,22 +527,22 @@ fn sweep_targets_resolve_by_index_from_zero() {
     assert!(resolve("nope").is_err());
 }
 
-fn sweep_record(id: u64, index: usize, job_state: JobState, process: Option<Process>) -> JobRecord {
+fn array_record(id: u64, index: usize, job_state: JobState, process: Option<Process>) -> JobRecord {
     let mut value = serde_json::to_value(record(id, 1, job_state, process)).unwrap();
-    value["sweep"] = json!("grid");
+    value["array"] = json!("grid");
     value["index"] = json!(index);
     serde_json::from_value(value).unwrap()
 }
 
 #[test]
-fn restoring_rebuilds_a_sweep_from_its_jobs_records() {
+fn restoring_rebuilds_a_array_from_its_jobs_records() {
     let records = [
-        sweep_record(1, 0, JobState::Running, Some(process(10))),
-        sweep_record(2, 1, JobState::Stale, None),
+        array_record(1, 0, JobState::Running, Some(process(10))),
+        array_record(2, 1, JobState::Stale, None),
     ];
     let (state, _) = State::restore(cpus(4), records, JobId::new(3), 0, |_| true);
 
-    let grid = Target::Sweep(name("grid"));
+    let grid = Target::Array(name("grid"));
     assert_eq!(state.resolve(&grid), Ok(vec![JobId::new(1), JobId::new(2)]));
     assert_eq!(
         state.resolve(&"grid.1".parse().unwrap()),
@@ -637,9 +637,9 @@ fn older_than_compares_with_the_end_time() {
 }
 
 #[test]
-fn forgetting_the_last_job_of_a_sweep_forgets_the_sweep() {
+fn forgetting_the_last_job_of_a_array_forgets_the_array() {
     let mut state = state(4);
-    let ids = submit_sweep(&mut state, "grid", 2);
+    let ids = submit_array(&mut state, "grid", 2);
     started(&mut state);
     for id in &ids {
         state
@@ -648,7 +648,7 @@ fn forgetting_the_last_job_of_a_sweep_forgets_the_sweep() {
     }
 
     state.forget(&ids[..1]).unwrap();
-    let grid = Target::Sweep(name("grid"));
+    let grid = Target::Array(name("grid"));
     assert_eq!(state.resolve(&grid), Ok(vec![ids[1]]));
     assert!(state.resolve(&"grid.0".parse().unwrap()).is_err());
 

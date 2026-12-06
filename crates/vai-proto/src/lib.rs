@@ -26,8 +26,8 @@ pub use provenance::{GitRecord, Provenance};
 pub use record::{Exit, JobRecord, Process, Rusage, TransitionError};
 pub use request::{
     Cancel, Clean, LogRange, LogStream, Logs, Request, Resubmit, Show, Shutdown, Status, Submit,
-    SubmitSweep, Wait,
+    SubmitArray, Wait,
 };
 pub use response::{RequestError, Response};
-pub use target::{SweepJob, SweepName, Target};
+pub use target::{ArrayJob, ArrayName, Target};
 pub use threads::Threads;

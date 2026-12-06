@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::{Argv, JobId, JobState, ParseError, Provenance, Submit, SweepJob, SweepName, Threads};
+use crate::{Argv, ArrayJob, ArrayName, JobId, JobState, ParseError, Provenance, Submit, Threads};
 
 /// Everything recorded about a job: its `meta.json` on disk, and what the
 /// daemon answers about it. Times are milliseconds since the Unix epoch.
@@ -30,7 +30,7 @@ pub struct JobRecord {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     provenance: Option<Box<Provenance>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    sweep: Option<SweepName>,
+    array: Option<ArrayName>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     index: Option<usize>,
     state: JobState,
@@ -62,7 +62,7 @@ impl JobRecord {
             label: submit.label.clone(),
             session: submit.session.clone(),
             provenance: submit.provenance.clone().map(Box::new),
-            sweep: None,
+            array: None,
             index: None,
             state: JobState::Queued,
             submitted_ms,
@@ -75,12 +75,12 @@ impl JobRecord {
         }
     }
 
-    /// Makes the job a member of a sweep: `job` names the sweep and the
+    /// Makes the job a member of an array: `job` names the array and the
     /// job's index in it, counting from 0.
     #[must_use]
-    pub fn in_sweep(mut self, job: SweepJob) -> Self {
+    pub fn in_array(mut self, job: ArrayJob) -> Self {
         self.index = Some(job.index());
-        self.sweep = Some(job.sweep().clone());
+        self.array = Some(job.array().clone());
         self
     }
 
@@ -125,13 +125,13 @@ impl JobRecord {
         self.provenance.as_deref()
     }
 
-    /// The sweep it belongs to, if any.
-    pub fn sweep(&self) -> Option<&SweepName> {
-        self.sweep.as_ref()
+    /// The array it belongs to, if any.
+    pub fn array(&self) -> Option<&ArrayName> {
+        self.array.as_ref()
     }
 
-    /// Its position in its sweep, counting from 0; present exactly when
-    /// [`JobRecord::sweep`] is.
+    /// Its position in its array, counting from 0; present exactly when
+    /// [`JobRecord::array`] is.
     pub fn index(&self) -> Option<usize> {
         self.index
     }
@@ -324,8 +324,8 @@ impl JobRecord {
     /// Why its fields contradict its state, if they do.
     fn contradiction(&self) -> Option<String> {
         let state = self.state;
-        if self.sweep.is_some() != self.index.is_some() {
-            return Some("a job has a sweep exactly when it has an index in it".to_owned());
+        if self.array.is_some() != self.index.is_some() {
+            return Some("a job has an array exactly when it has an index in it".to_owned());
         }
         let unstarted = self.started_ms.is_none()
             && self.process.is_none()
@@ -433,7 +433,7 @@ struct RawRecord {
     #[serde(default)]
     provenance: Option<Box<Provenance>>,
     #[serde(default)]
-    sweep: Option<SweepName>,
+    array: Option<ArrayName>,
     #[serde(default)]
     index: Option<usize>,
     state: JobState,
@@ -465,7 +465,7 @@ impl TryFrom<RawRecord> for JobRecord {
             label: raw.label,
             session: raw.session,
             provenance: raw.provenance,
-            sweep: raw.sweep,
+            array: raw.array,
             index: raw.index,
             state: raw.state,
             submitted_ms: raw.submitted_ms,

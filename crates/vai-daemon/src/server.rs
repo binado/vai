@@ -19,7 +19,7 @@ use tokio::sync::{Notify, watch};
 use tokio::task::JoinHandle;
 use vai_proto::{
     Cancel, Clean, Handshake, JobId, JobRecord, JobState, LogRange, LogStream, Logs, Process,
-    Request, RequestError, Response, Resubmit, Show, Shutdown, Status, Submit, SubmitSweep, Target,
+    Request, RequestError, Response, Resubmit, Show, Shutdown, Status, Submit, SubmitArray, Target,
     Wait,
 };
 
@@ -110,7 +110,7 @@ impl From<StateError> for RequestError {
     fn from(error: StateError) -> Self {
         match error {
             StateError::TooLarge { cpus, capacity } => Self::TooLarge { cpus, capacity },
-            StateError::SweepExists(name) => Self::SweepExists { name },
+            StateError::ArrayExists(name) => Self::ArrayExists { name },
             StateError::UnknownTarget(target) => Self::UnknownTarget { target },
             StateError::UnknownJob(id) => Self::UnknownTarget {
                 target: Target::Job(id),
@@ -545,7 +545,7 @@ impl Daemon {
     async fn handle(&self, request: Request) -> Response {
         let result = match request {
             Request::Submit(submit) => self.submit(&submit),
-            Request::SubmitSweep(sweep) => self.submit_sweep(&sweep),
+            Request::SubmitArray(array) => self.submit_array(&array),
             Request::Status(status) => self.status(&status),
             Request::Show(show) => self.show(&show),
             Request::Logs(logs) => self.logs(&logs),
@@ -583,11 +583,11 @@ impl Daemon {
         Ok(Response::Submitted { id })
     }
 
-    fn submit_sweep(&self, sweep: &SubmitSweep) -> Result<Response, RequestError> {
+    fn submit_array(&self, array: &SubmitArray) -> Result<Response, RequestError> {
         let mut shared = self.lock();
         let ids = shared
             .state
-            .submit_sweep(&sweep.name, &sweep.submits(), now_ms())?;
+            .submit_array(&array.name, &array.submits(), now_ms())?;
         let stored = shared
             .store
             .set_next_id(shared.state.next_id())
@@ -608,8 +608,8 @@ impl Daemon {
         }
         drop(shared);
         self.wake.notify_one();
-        Ok(Response::SweepSubmitted {
-            sweep: sweep.name.clone(),
+        Ok(Response::ArraySubmitted {
+            array: array.name.clone(),
             ids,
         })
     }
