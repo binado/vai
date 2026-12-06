@@ -24,8 +24,8 @@ pub use follow::Follow;
 pub use options::SubmitOptions;
 
 use crate::{
-    Argv, Argvs, ArrayName, Cancel, Clean, JobId, JobRecord, Logs, Paths, Request, Response,
-    Resubmit, Show, Shutdown, Status, Submit, SubmitArray, Target, Wait,
+    Argv, Argvs, ArrayName, Cancel, Clean, JobId, JobRecord, LogRange, Logs, Paths, Request,
+    Response, Resubmit, Show, Shutdown, Status, Submit, SubmitArray, Target, Wait,
 };
 
 /// How long a client waits for a daemon it started to answer.
@@ -275,6 +275,21 @@ impl Client {
         }
     }
 
+    /// The jobs of a daemon that is running, or `None` when none is; unlike
+    /// [`Client::ps`] it never starts one.
+    pub async fn ps_if_running(&self) -> Result<Option<Vec<JobRecord>>, Error> {
+        let Some(mut connection) = Connection::open(&self.paths).await? else {
+            return Ok(None);
+        };
+        match connection
+            .request(&Request::Status(Status::default()))
+            .await?
+        {
+            Response::Jobs { jobs } => Ok(Some(jobs)),
+            other => Err(unexpected(&other)),
+        }
+    }
+
     /// The record of one job.
     ///
     /// # Errors
@@ -383,19 +398,21 @@ impl Client {
     /// The part of a job's output that `logs` selects, then everything the
     /// job writes after it, as [`Follow::next`] returns it. The log is read
     /// from the state directory, so this works only where the daemon's
-    /// files are.
+    /// files are. From [`LogRange::Offset`] on, every byte is the file's; the
+    /// last lines of [`LogRange::Tail`] come from the daemon as text, with
+    /// invalid UTF-8 replaced.
     pub async fn follow(&self, logs: Logs) -> Result<Follow, Error> {
-        let (target, stream) = (logs.target.clone(), logs.stream);
-        let chunk = self.logs(logs).await?;
+        let (target, stream, range) = (logs.target.clone(), logs.stream, logs.range);
+        let (first, offset) = match range {
+            LogRange::Offset(offset) => (Vec::new(), offset),
+            LogRange::Tail(_) => {
+                let chunk = self.logs(logs).await?;
+                (chunk.text.into_bytes(), chunk.next_offset)
+            }
+        };
         let job = self.show(target.clone()).await?;
         let path = follow::log_path(self, stream, job.id());
-        Ok(Follow::new(
-            self.clone(),
-            target,
-            path,
-            chunk.text.into_bytes(),
-            chunk.next_offset,
-        ))
+        Ok(Follow::new(self.clone(), target, path, first, offset))
     }
 }
 

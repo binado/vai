@@ -237,3 +237,36 @@ async fn a_missing_program_is_a_start_error() {
     let result = client.submit(argv(&["true"]), SubmitOptions::new()).await;
     assert!(matches!(result, Err(Error::StartDaemon(_))), "{result:?}");
 }
+
+#[tokio::test]
+async fn ps_if_running_never_starts_the_daemon() {
+    let home = Home::new();
+    let client = home.client();
+    assert_eq!(client.ps_if_running().await.unwrap(), None);
+    assert!(!client.is_running().await.unwrap());
+
+    client.start_daemon(None).await.unwrap();
+    assert_eq!(client.ps_if_running().await.unwrap(), Some(Vec::new()));
+}
+
+#[tokio::test]
+async fn following_from_an_offset_returns_the_files_bytes() {
+    let home = Home::new();
+    let client = home.client();
+    let id = client
+        .submit(sh("printf 'ab\\377cd'"), SubmitOptions::new())
+        .await
+        .unwrap();
+    client.wait(vec![job(id)], Some(LONG)).await.unwrap();
+
+    let logs = Logs {
+        range: LogRange::Offset(1),
+        ..Logs::new(job(id))
+    };
+    let mut follow = client.follow(logs).await.unwrap();
+    let mut bytes = Vec::new();
+    while let Some(chunk) = follow.next().await.unwrap() {
+        bytes.extend(chunk);
+    }
+    assert_eq!(bytes, b"b\xffcd");
+}

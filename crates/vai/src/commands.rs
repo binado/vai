@@ -309,11 +309,10 @@ pub async fn daemon(action: &jobs::DaemonAction, args: &jobs::Daemon) -> Result<
 }
 
 async fn status(client: &Client) -> Result<Exit, Error> {
-    if !client.is_running().await? {
+    let Some(jobs) = client.ps_if_running().await? else {
         println!("not running");
         return Ok(Exit::Code(1));
-    }
-    let jobs = client.ps(Status::default()).await?;
+    };
     let count = |state| jobs.iter().filter(|job| job.state() == state).count();
     println!(
         "running ({}): {} running, {} orphaned, {} queued, {} stale",
