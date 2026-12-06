@@ -27,7 +27,7 @@ mod threads;
 
 pub use argv::{Argv, Argvs};
 #[cfg(feature = "client")]
-pub use client::{Chunk, Client, Error, Follow, SubmitOptions, Waited};
+pub use client::{Chunk, Client, DaemonMode, Error, Follow, SubmitOptions, Waited};
 pub use error::ParseError;
 pub use handshake::{Handshake, PROTOCOL_VERSION, VersionMismatch};
 pub use job::{JobId, JobState};

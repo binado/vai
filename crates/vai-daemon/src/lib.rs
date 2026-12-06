@@ -8,6 +8,7 @@
 #![forbid(unsafe_code)]
 
 mod environment;
+mod host;
 mod process;
 mod schedule;
 mod server;
@@ -15,6 +16,7 @@ mod state;
 mod store;
 
 pub use environment::job_env;
+pub use host::run_if_daemon_mode;
 pub use schedule::{Start, schedule};
 pub use server::{Config, DaemonError, run, serve, signal_stop};
 pub use state::{Cancellation, End, Job, State, StateError};

@@ -6,6 +6,7 @@
 //! followed log) simply meets the next one.
 
 mod connection;
+mod daemon_mode;
 mod error;
 mod follow;
 mod options;
@@ -19,6 +20,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use connection::Connection;
+pub use daemon_mode::DaemonMode;
 pub use error::Error;
 pub use follow::Follow;
 pub use options::SubmitOptions;
@@ -52,11 +54,21 @@ pub struct Chunk {
 /// The daemon of one state directory.
 ///
 /// Every request starts the daemon first if none listens, by running
-/// `<program> daemon --detach`; see [`Client::with_program`].
+/// `<program> daemon --detach`; see [`Client::with_program`] and
+/// [`Client::with_current_exe`].
 #[derive(Clone, Debug)]
 pub struct Client {
     paths: Paths,
-    program: PathBuf,
+    launch: Launch,
+}
+
+/// What a client runs to start the daemon.
+#[derive(Clone, Debug)]
+enum Launch {
+    /// `<program> daemon --detach`.
+    Program(PathBuf),
+    /// The current executable, in [`DaemonMode`].
+    CurrentExe,
 }
 
 impl Client {
@@ -65,7 +77,7 @@ impl Client {
     pub fn new(paths: Paths) -> Self {
         Self {
             paths,
-            program: PathBuf::from("vai"),
+            launch: Launch::Program(PathBuf::from("vai")),
         }
     }
 
@@ -81,7 +93,16 @@ impl Client {
     /// Starts the daemon with this `vai` binary.
     #[must_use]
     pub fn with_program(mut self, program: impl Into<PathBuf>) -> Self {
-        self.program = program.into();
+        self.launch = Launch::Program(program.into());
+        self
+    }
+
+    /// Starts the daemon by re-launching the current executable in
+    /// [`DaemonMode`], so no `vai` binary is needed. The program must call
+    /// `vai_daemon::run_if_daemon_mode` first thing in `main`.
+    #[must_use]
+    pub fn with_current_exe(mut self) -> Self {
+        self.launch = Launch::CurrentExe;
         self
     }
 
@@ -162,14 +183,25 @@ impl Client {
             .append(true)
             .open(self.paths.log())
             .map_err(Error::StartDaemon)?;
-        let mut command = Command::new(&self.program);
-        command
-            .args(["daemon", "--detach"])
-            .arg("--state-dir")
-            .arg(self.paths.root());
-        if let Some(cpus) = cpus {
-            command.args(["--cpus", &cpus.to_string()]);
-        }
+        let mut command = match &self.launch {
+            Launch::Program(program) => {
+                let mut command = Command::new(program);
+                command
+                    .args(["daemon", "--detach"])
+                    .arg("--state-dir")
+                    .arg(self.paths.root());
+                if let Some(cpus) = cpus {
+                    command.args(["--cpus", &cpus.to_string()]);
+                }
+                command
+            }
+            Launch::CurrentExe => {
+                let mut command =
+                    Command::new(std::env::current_exe().map_err(Error::StartDaemon)?);
+                DaemonMode::new(self.paths.root(), cpus).apply(&mut command);
+                command
+            }
+        };
         command
             .stdin(Stdio::null())
             .stdout(Stdio::null())

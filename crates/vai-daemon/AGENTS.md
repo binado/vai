@@ -48,6 +48,10 @@ and `wait4` (reaping a job's leader with its rusage; `nix` does not expose `wait
   shutdown stops scheduling before it cancels. SIGTERM and SIGINT stop the daemon
   and leave jobs running; `signal_stop` does the same to a daemon of any protocol.
 
+- **`host`** — `run_if_daemon_mode() -> Option<ExitCode>`: for a program that starts the
+  daemon with `Client::with_current_exe`. Reads `vai_api::DaemonMode` from the
+  environment and, if set, runs `serve` detached; otherwise `None`.
+
 ## Not yet
 
 GPUs and provenance. Add each with its tests, following `DESIGN.md`.
@@ -55,7 +59,7 @@ GPUs and provenance. Add each with its tests, following `DESIGN.md`.
 ## Testing
 
 `tests/schedule.rs` drives `State` and `schedule` directly, `restore` with a fake
-`alive`; `tests/store.rs` uses a tempdir. `tests/server.rs` runs `run` in-process
+`alive`; `tests/store.rs` uses a tempdir. `tests/host.rs` (no harness) is a host program that starts the daemon by re-launching itself. `tests/server.rs` runs `run` in-process
 on a tempdir under `/tmp` (short socket paths) with a short grace and group probe,
 and talks to it over the socket; its restart test writes the records a dead daemon
 would have left.
