@@ -87,10 +87,7 @@ fn ignores_releases_and_other_keys() {
 fn refresh_keeps_the_selected_job() {
     let mut app = app();
     app.handle_key(key(KeyCode::Down));
-    app.set_jobs(vec![
-        queued(0 + 2, &["echo", "b"]),
-        queued(3, &["echo", "c"]),
-    ]);
+    app.set_jobs(vec![queued(2, &["echo", "b"]), queued(3, &["echo", "c"])]);
     assert_eq!(app.selected().unwrap().id(), id(2));
 }
 
