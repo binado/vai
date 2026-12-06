@@ -1,8 +1,8 @@
 # vai
 
-`vai run` runs commands read as JSON Lines, one argv array per line, up to N at once, with each command's output grouped like GNU `parallel`.
+`vai run` runs commands read as JSON Lines, one argv array per line, and waits for them, with each command's output grouped like GNU `parallel`.
 
-vai also runs a per-user daemon that queues jobs under a shared CPU budget, so several terminals or agent sessions can submit work without oversubscribing the machine. See [The daemon](#the-daemon).
+It does so through vai's per-user daemon, which queues jobs under a shared CPU budget, so several terminals or agent sessions can submit work without oversubscribing the machine. See [The daemon](#the-daemon).
 
 vai used to expand command templates over TOML and JSON files as well. That expander now lives in its own project, [axes](https://github.com/binado/axes), and writes the format vai reads.
 
@@ -15,19 +15,19 @@ cargo install vai
 ## Usage
 
 ```text
-vai run [INPUT] [-j N] [--keep-going] [--progress] [--log-dir DIR]
+vai run [INPUT] [--cpus N] [--threads auto|N|off] [--label L] [--session ID]
 ```
 
-Run `vai run --help` for the options. A bare `vai` prints the list of subcommands and exits 2. Generate the commands with `axes` and run four at a time:
+Run `vai run --help` for the options. A bare `vai` prints the list of subcommands and exits 2. Generate the commands with `axes`; the daemon runs as many at once as its CPU budget allows:
 
 ```console
-$ axes params.toml --json -- cargo build --target '%{file:target/*}' | vai run -j4
+$ axes params.toml --json -- cargo build --target '%{file:target/*}' | vai run
 ```
 
 Any program that writes argv arrays works, for example `jq -c`:
 
 ```console
-$ jq -c '.targets[] | ["cargo", "build", "--target", .]' targets.json | vai run -j4
+$ jq -c '.targets[] | ["cargo", "build", "--target", .]' targets.json | vai run
 $ printf '%s\n' '["echo","a b"]' '["echo","c"]' | vai run
 a b
 c
@@ -40,25 +40,23 @@ vai reads its commands from the file `INPUT`, or from standard input when `INPUT
 - The input is [JSON Lines](https://jsonlines.org/): lines are separated by `\n`, and whitespace around a line's array, such as a `\r` before the `\n`, is ignored.
 - Each line is one JSON array of strings. The first string is the program, and each other string is one argument, passed to the program as is: it is never split, globbed or expanded, and nothing runs through a shell. JSON escapes such as `\n` and `é` are decoded, so an argument can hold any character but NUL.
 - A blank line, empty or holding only whitespace, is skipped. It still counts when lines are numbered.
-- Empty input, or only blank lines, runs nothing and exits 0.
+- Empty input, or only blank lines, runs nothing, does not start the daemon and exits 0.
 - These are errors, reported with the 1-based line number; vai then exits 1 and runs nothing, even from earlier lines:
   - `[]`: the line has no program;
   - a line that is not a JSON array, holds an element that is not a string, or is malformed or truncated JSON; the error also gives the column where parsing failed;
   - an argument holding a NUL byte (`\u0000`), which no program can receive.
 - An input file that cannot be read is an error too.
 
-Since vai's own standard input carries the command list, the commands' standard input is closed.
-
 ## Running
 
-- `--jobs N` (`-j N`) runs up to N commands at once. The default is 1: one at a time, in input order. The output has the same form for every N.
-- Like GNU `parallel`, vai groups output: each command's output is held in unnamed temporary files until it finishes, then written unprefixed, its stdout to stdout and then its stderr to stderr, so the output of different commands never mixes. If a temporary file cannot be created or written, vai warns once and writes that output as it arrives instead, after what was already held, so nothing is lost but commands may mix. Commands appear in the order they finish, which for `-j 1` is the order they run, and nothing is shown for a command while it runs; use `--progress` to watch progress. A command whose output does not end in a newline gets one. A line longer than 64 KiB is shown in pieces, one line each.
-- A command's output ends when its stdout and stderr close, so a background process that inherits them keeps the command's slot busy, and its output held, until it exits; redirect its output (`server >/dev/null 2>&1 &`) to avoid that.
-- Nothing is written to disk unless you pass `--log-dir DIR` or set `$VAI_LOG_DIR` (the flag wins): then each command's raw output also goes to its own file under `<DIR>/<UTC time>/`, numbered in input order and starting with `$ ` and the command as shell syntax, and vai prints `logs: <DIR>/<UTC time>/` on stderr. Empty input creates no directory.
-- After a failure, counted from the moment the failed command exits, no new command starts and running ones finish; vai then prints one `✗ <command> (<status>)` line per failed command to stderr and exits with the status of the first failure, meaning the first to finish. A command killed by a signal counts as `128 + signal`; a program that cannot be started is a failure with status 1.
-- `--keep-going` runs every command even after a failure, then exits with the status of the first failure.
-- `--progress` (`-p`) replaces the commands' output with a spinner per running command, which becomes ✓ or ✗ with its elapsed time; without a terminal one plain line is printed per finished command. Output is not shown: it goes to the logs when `--log-dir` or `$VAI_LOG_DIR` is set, and vai then repeats the last lines of each failed log. Without a log directory the output is discarded, vai warns about it on stderr before starting, and after a failure it suggests rerunning with `--log-dir`.
-- On unix each command runs in its own process group. Ctrl-C, SIGTERM or SIGHUP stops new commands, sends SIGTERM to every running command's process group (so grandchildren are reached too), waits up to 5 seconds, then sends SIGKILL to what is left, and vai exits with status 130; the output the commands produced is written as each one ends. A second signal sends SIGKILL at once and exits after writing the held output, or after one second if that takes longer; a third exits at once. A command in its own process group that opens `/dev/tty` is stopped by SIGTTIN; vai already closes standard input and pipes the output, so this is rare.
+`vai run` is `vai submit --array NAME` followed by `vai wait NAME` and the output of each job, under an array name of its own (`run-<pid>-<time>`). It starts the daemon if it is not running, so the commands share its CPU budget with every other job.
+
+- The options are those of `vai submit`: `--cpus N` (default 1) is what each command reserves, and the daemon runs as many commands at once as the budget allows, in input order; `--threads`, `--label` and `--session` are as there. There is no `-j`: raise the budget with `vai daemon --cpus N`.
+- Each command's output is written when every command has finished, in input order, so the output of different commands never mixes: its stdout to stdout, then its stderr to stderr. A command whose output does not end in a newline gets one. Nothing is shown while the commands run; `vai logs` and `vai ps` show them from another terminal.
+- Every command runs, even after a failure. Then vai prints one `✗ <command> (exit status: N)` line per failed command to stderr (`signal: N` when it was killed, `failed` when it could not start, `cancelled` when it was cancelled), and exits with the status of the first failure in input order. A command killed by a signal counts as `128 + signal`; one that could not start counts as 1.
+- Ctrl-C, SIGTERM or SIGHUP cancels the array, as `vai cancel` does: running commands get SIGTERM, then SIGKILL after the daemon's grace period. vai then writes the output the commands produced and exits with status 130. A second signal exits at once, leaving the daemon to finish cancelling.
+- The jobs stay in the daemon like any other: `vai ps --all` lists them and `vai clean` removes them. If the daemon stops while vai waits, vai starts it again and keeps waiting.
+- The commands' standard input is closed, since the daemon runs jobs with it at `/dev/null`.
 - Errors, warnings, failure lines, and `--help` are colored when the stream is a terminal. Set `NO_COLOR` (or `CLICOLOR=0`) to turn the colors off; output that is piped or redirected is never colored.
 
 ## The daemon
@@ -146,10 +144,6 @@ Malformed arguments are rejected as errors, and the daemon's refusals (an unknow
 
 - Commands, as shown in logs and failure lines, contain every argument. Keep secrets out of them.
 - vai waits for the end of its input before running anything, so it does not start commands while a producer is still writing.
-
-## Library
-
-The runner is published separately as [`vai-exec`](crates/vai-exec). This crate is the command line around it.
 
 ## License
 

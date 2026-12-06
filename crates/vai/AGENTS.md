@@ -1,18 +1,17 @@
 # vai (binary)
 
-The CLI around `vai-exec` (`vai run`) and the daemon's client (every other
-subcommand), and the `vai daemon` process itself through `vai_daemon::serve`. All
+The CLI: the daemon's client (every subcommand, `vai run` included), and the `vai daemon` process itself through `vai_daemon::serve`. All
 modules are private.
 
 ## Modules
 
 - **`cli`** — clap. `Cli` holds a `Command` subcommand. `RunArgs::input` resolves the
-  positional (`None` or `-` is `Input::Stdin`), and `RunArgs::mode` resolves the flags
-  into `Run` (private fields), which builds `vai_exec::Options`. It does not walk
-  paths. `cli::jobs` holds the daemon subcommands' arguments, parsed with
-  `vai-proto`'s `FromStr` types (`Target`, `ArrayName`, `Threads`) and the private
-  `duration` parser. `daemon --cpus` reads `VAI_CPUS`; the hidden `--detach` is
-  what a client passes when it starts the daemon.
+  positional (`None` or `-` is `Input::Stdin`). `cli::jobs` holds the daemon
+  subcommands' arguments, parsed with `vai-proto`'s `FromStr` types (`Target`,
+  `ArrayName`, `Threads`) and the private `duration` parser; `jobs::Settings` (cpus,
+  threads, label, session) is flattened into both `submit` and `run`.
+  `daemon --cpus` reads `VAI_CPUS`; the hidden `--detach` is what a client passes
+  when it starts the daemon.
 - **`client`** — `Client`: a blocking `UnixStream`, one JSON line per request and per
   answer. `connect` returns `None` when nothing listens, or when the daemon closes
   the connection before its handshake (it is stopping); it checks the handshake's
@@ -20,7 +19,7 @@ modules are private.
   `daemon.log`) and retries with backoff for 5 s. `request` turns
   `Response::Error` into `Error::Refused`, and a closed connection into
   `Error::DaemonGone`.
-- **`commands`** — one function per daemon subcommand. `submit` (with `--array`, it reads stdin with `input::parse`, so a bad line or empty input submits nothing, and sends one `SubmitArray`) and `resubmit`
+- **`commands`** — one function per daemon subcommand. `submit` (with `--array`, it reads stdin with `input::parse`, so a bad line or empty input submits nothing, and sends one `SubmitArray` through `queue_array`, which `run` uses too) and `resubmit`
   capture the UTF-8 environment and the current directory, and `submit` its provenance. `wait` reconnects and
   resends with the remaining timeout on `DaemonGone`; `logs --follow` asks the
   daemon for the job's state and reads the log file itself every 200 ms.
@@ -37,75 +36,64 @@ modules are private.
   the others are dropped, and `git` runs as a subprocess in the cwd (`rev-parse HEAD`,
   `status --porcelain --untracked-files=no`, `diff HEAD` capped at 1 MiB). Not a
   repository, no commit or no `git`: no checkout, no error.
-- **`input`** — `parse`: JSON Lines → `Vec<Command>`. Every line is parsed before any
+- **`input`** — `read` takes the whole input; `parse`: JSON Lines → `Vec<Argv>`. Every line is parsed before any
   command is returned. Each line that is not blank (only ASCII whitespace) must be a
-  JSON array of strings with at least one element; each argument is also checked with
-  `render_shell`, since `Command` hides a NUL from rendering. `InputError` names the
+  JSON array of strings with at least one element; each argument must also be
+  quotable by `shell::quote`, so a NUL is refused here. `InputError` names the
   1-based line, counting blank lines, and the column for JSON errors.
-- **`execute`** — takes the commands, returns at once when there are none, picks the observer, installs the `ctrlc` handler (first signal `terminate`;
-  second `kill`, then exit 130 after a short grace so held output can be written;
-  third exit at once), runs, and prints the failure report.
-- **`ui`** — observers and reports: `Stream` (holds a command's output in temporary
-  files until it finishes, then writes it whole), `Progress` (indicatif), and
-  `report_failures`/`tail`.
+- **`shell`** — `quote`: argv as shell syntax with `shlex::try_quote`, for display only.
+- **`run`** — `vai run`: parse the input (empty: return, without the daemon), queue it as
+  the array `run-<pid>-<ms>`, wait on it in slices of 100 ms (reconnecting on
+  `DaemonGone`), then print each job's log files, read from the state directory in
+  index order, and the failure lines. A `ctrlc` handler counts signals: the first makes
+  the loop cancel the array, the second exits 130. The exit status is the first
+  failed job's, in index order.
 - **`style`** — colors of messages on stderr and of `--help`. Every style goes through
   `console` with `for_stderr`, so `NO_COLOR` and non-terminals get plain text.
-- **`error`** — the CLI `Error`: input and run errors, and the
+- **`error`** — the CLI `Error`: input errors, and the
   client's errors (`Connect`, `StartDaemon`, `DaemonGone`, `Version`, `Refused`, …).
-- **`main`** — dispatch on the subcommand. For `run`: read the whole input once,
-  parse once, then run. `Exit::Code` carries a daemon subcommand's own exit code
-  (`wait` with a job that did not succeed, `daemon status` when none runs). It
-  contains no parsing rules.
+- **`main`** — dispatch on the subcommand. `Exit::Code` carries a subcommand's own exit
+  code (`wait` with a job that did not succeed, `daemon status` when none runs, `run`
+  with its first failure). It contains no parsing rules.
 
 ## CLI surface
 
 ```text
-vai run [INPUT] [-j N] [--keep-going] [--progress] [--log-dir DIR]
+vai run [INPUT] [--cpus N] [--threads auto|N|off] [--label L] [--session ID]
 vai submit | resubmit | ps | show | logs | wait | cancel | clean | daemon   # see README.md
 vai mcp
 ```
 
-A bare `vai` prints the subcommands and exits 2. `-j`
-defaults to 1 (sequential, in input order). Every `run` flag combination is valid;
-`--log-dir` and `VAI_LOG_DIR` (both clap) are the only way to get a log directory,
-and there is no default one. `run` has no template, no printing mode and no
-`--`-delimited trailing argv. The daemon subcommands follow `DESIGN.md`'s CLI
-section; their argument errors are usage errors (exit 2), the daemon's refusals
-exit 1.
+A bare `vai` prints the subcommands and exits 2. `run` has no `-j`, `--keep-going`,
+`--progress` or `--log-dir`: how many commands run at once is the daemon's budget,
+every command runs, and the output is in the daemon's logs. `run` has no template,
+no printing mode and no `--`-delimited trailing argv. The daemon subcommands follow
+`DESIGN.md`'s CLI section; their argument errors are usage errors (exit 2), the
+daemon's refusals exit 1.
 
 ## Behavior
 
-- **Input** is read to the end before anything runs, so a bad line anywhere runs
-  nothing; parse errors exit 1, usage errors 2. Empty input runs nothing, creates no
-  log directory and exits 0. The commands' stdin is closed (`vai-exec`), which also
-  keeps them off vai's own input.
-- **Output** is grouped by the `Stream` observer. Each stream of each command is a
-  `Slot`: empty, held in an unnamed `tempfile`, or direct. On `Finished` the held files
-  are written, stdout then stderr, under the `output` lock, which is separate from the
-  lock on the files so other commands keep appending. When a file cannot be created or
-  written, vai warns once and the slot turns direct, after writing what it held. At the
-  end one `✗ <line> (<status>)`, or `✗ <line>: <error>` when it could not run, per
-  failed command goes to stderr.
-- **Interrupts**: the first SIGINT, SIGTERM or SIGHUP calls `Cancel::terminate`, and
-  `run` reports `Outcome::Interrupted` (exit 130). A second calls `Cancel::kill`: the
-  pipes close, `Finished` writes the held output and `run` returns, with a thread that
-  exits 130 after `FLUSH_GRACE` in case it does not. A third exits 130 at once.
-- **`--progress`** is the other, exclusive presentation: an indicatif `MultiProgress`
-  on stderr (plain `✓`/`✗` lines when hidden) and no command output. Output goes to
-  the log files, or to null with a start-up warning when no log directory is set;
-  failed logs get their tail repeated, and a hint follows when output was discarded.
+- **Input** is read to the end before anything is queued, so a bad line anywhere
+  queues nothing; parse errors exit 1, usage errors 2. Empty input runs nothing, does
+  not start the daemon and exits 0.
+- **Output** is printed after the whole array is final, in index order: each job's
+  stdout file, then its stderr file, a newline added when one is missing. The files
+  are read directly, so a job that never started prints nothing. Then one
+  `✗ <command> (exit status: N | signal: N | <state>)` per job that did not succeed.
+- **Interrupts**: the first SIGINT, SIGTERM or SIGHUP cancels the array (the daemon
+  sends SIGTERM, then SIGKILL after its grace), vai prints what was written and exits
+  130; a second exits 130 at once.
 
 ## Testing
 
-CLI tests spawn the real binary with `env!("CARGO_BIN_EXE_vai")` and feed it JSON
-Lines (built with `serde_json`) on stdin or from a tempfile, covering the input
-contract and its errors, argv boundaries, output grouping, logs, exit statuses,
-signals, and usage errors. `command()` prepends `run`; `bare()` runs `vai` with
-exactly the given arguments, for the subcommand tests.
+CLI tests (`tests/cli.rs`) spawn the real binary against a `Home` (below) and feed it
+JSON Lines on stdin or from a tempfile, covering the input contract and its errors,
+argv boundaries, output order, exit statuses, the shared budget, the array `run`
+leaves behind, interrupts, and usage errors.
 
 `tests/mcp.rs` spawns `vai mcp` with its own `XDG_STATE_HOME` and speaks JSON-RPC over its pipes, several sessions against one daemon.
 
-`tests/daemon.rs` gives each test a `Home`: its own `XDG_STATE_HOME` under `/tmp`
+`tests/common/mod.rs` gives each test of `cli.rs` and `daemon.rs` a `Home`: its own `XDG_STATE_HOME` under `/tmp`
 (short, for the socket path), `VAI_CPUS=4`, and a `Drop` that runs
 `vai daemon stop --force`. The first client starts the daemon. It ends with the M0
 acceptance test from `DESIGN.md`, which kills the daemon with SIGKILL (its pid is

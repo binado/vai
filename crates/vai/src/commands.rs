@@ -9,16 +9,17 @@ use std::time::{Duration, Instant};
 use serde_json::json;
 use vai_daemon::{Config, DaemonError, Paths, serve, signal_stop};
 use vai_proto::{
-    Argv, Argvs, ArrayName, Cancel, Clean, JobRecord, JobState, LogRange, LogStream, Logs, Request,
-    Response, Resubmit, Show, Shutdown, Status, Submit, SubmitArray, Target, Wait,
+    Argv, Argvs, ArrayName, Cancel, Clean, JobId, JobRecord, JobState, LogRange, LogStream, Logs,
+    Request, Response, Resubmit, Show, Shutdown, Status, Submit, SubmitArray, Target, Wait,
 };
 
-use crate::cli::jobs;
+use crate::cli::{Input, jobs};
 use crate::client::{self, Client};
 use crate::error::Error;
-use crate::execute::Exit;
 use crate::input;
 use crate::provenance;
+use crate::run::Exit;
+use crate::shell;
 use crate::style;
 
 /// How often `logs --follow` looks for new output.
@@ -60,7 +61,7 @@ pub(crate) fn millis(duration: Duration) -> u64 {
 
 /// The command as shell syntax, for listings.
 pub(crate) fn shown(argv: &Argv) -> String {
-    vai_exec::render_shell(argv.words()).unwrap_or_else(|_| format!("{:?}", argv.words()))
+    shell::quote(argv.words()).unwrap_or_else(|_| format!("{:?}", argv.words()))
 }
 
 pub fn submit(args: &jobs::Submit) -> Result<Exit, Error> {
@@ -73,10 +74,10 @@ pub fn submit(args: &jobs::Submit) -> Result<Exit, Error> {
     let submit = Submit {
         provenance: Some(provenance::capture(&cwd, &env)),
         env,
-        cpus: args.cpus,
-        threads: args.threads,
-        label: args.label.clone(),
-        session: args.session.clone(),
+        cpus: args.settings.cpus,
+        threads: args.settings.threads,
+        label: args.settings.label.clone(),
+        session: args.settings.session.clone(),
         ..Submit::new(argv, cwd)
     };
     let mut client = Client::connect_or_start(&paths()?)?;
@@ -89,21 +90,23 @@ pub fn submit(args: &jobs::Submit) -> Result<Exit, Error> {
 }
 
 fn submit_array(args: &jobs::Submit, name: &ArrayName) -> Result<Exit, Error> {
-    let mut bytes = Vec::new();
-    io::stdin()
-        .lock()
-        .read_to_end(&mut bytes)
-        .map_err(Error::ReadStdin)?;
-    let argvs = input::parse(&bytes)?
-        .iter()
-        .map(|command| {
-            let words = std::iter::once(command.get_program())
-                .chain(command.get_args())
-                .map(|word| word.to_string_lossy().into_owned())
-                .collect();
-            Argv::new(words)
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+    let argvs = input::parse(&input::read(Input::Stdin)?)?;
+    let (_, ids) = queue_array(&args.settings, name, argvs)?;
+    if args.json {
+        println!("{}", json!({ "array": name, "ids": ids }));
+    } else {
+        print_ids(&ids);
+    }
+    Ok(Exit::Success)
+}
+
+/// Queues `argvs` as the array `name` with what the caller has now, and
+/// returns the connection with the ids in index order.
+pub(crate) fn queue_array(
+    settings: &jobs::Settings,
+    name: &ArrayName,
+    argvs: Vec<Argv>,
+) -> Result<(Client, Vec<JobId>), Error> {
     let cwd = std::env::current_dir().map_err(Error::CurrentDir)?;
     let env = environment();
     let array = SubmitArray {
@@ -112,24 +115,16 @@ fn submit_array(args: &jobs::Submit, name: &ArrayName) -> Result<Exit, Error> {
         provenance: Some(provenance::capture(&cwd, &env)),
         cwd,
         env,
-        cpus: args.cpus,
-        threads: args.threads,
-        label: args.label.clone(),
-        session: args.session.clone(),
+        cpus: settings.cpus,
+        threads: settings.threads,
+        label: settings.label.clone(),
+        session: settings.session.clone(),
     };
     let mut client = Client::connect_or_start(&paths()?)?;
     match client.request(&Request::SubmitArray(array))? {
-        Response::ArraySubmitted { array, ids } if args.json => {
-            println!("{}", json!({ "array": array, "ids": ids }));
-        }
-        Response::ArraySubmitted { ids, .. } => {
-            for id in ids {
-                println!("{id}");
-            }
-        }
-        other => return Err(unexpected(&other)),
+        Response::ArraySubmitted { ids, .. } => Ok((client, ids)),
+        other => Err(unexpected(&other)),
     }
-    Ok(Exit::Success)
 }
 
 pub fn ps(args: &jobs::Ps) -> Result<Exit, Error> {
@@ -412,7 +407,7 @@ pub fn resubmit(args: &jobs::Resubmit) -> Result<Exit, Error> {
     Ok(Exit::Success)
 }
 
-fn print_ids(ids: &[vai_proto::JobId]) {
+fn print_ids(ids: &[JobId]) {
     for id in ids {
         println!("{id}");
     }

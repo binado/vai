@@ -1,10 +1,13 @@
 //! The command list: JSON Lines, one array of strings per line.
 
-use std::process::Command;
+use std::io::Read;
 
 use thiserror::Error;
+use vai_proto::Argv;
 
-use vai_exec::render_shell;
+use crate::cli::Input;
+use crate::error::Error;
+use crate::shell::{self, Unquotable};
 
 /// A line of the input that is not a command.
 #[derive(Debug, Error)]
@@ -23,17 +26,36 @@ enum Problem {
     Empty,
 
     #[error(transparent)]
-    Unquotable(vai_exec::Error),
+    Unquotable(Unquotable),
+}
+
+/// Reads the whole command list, so every line can be checked before anything
+/// is queued.
+pub fn read(input: Input<'_>) -> Result<Vec<u8>, Error> {
+    match input {
+        Input::Stdin => {
+            let mut bytes = Vec::new();
+            std::io::stdin()
+                .lock()
+                .read_to_end(&mut bytes)
+                .map_err(Error::ReadStdin)?;
+            Ok(bytes)
+        }
+        Input::File(path) => std::fs::read(path).map_err(|source| Error::ReadFile {
+            path: path.to_owned(),
+            source,
+        }),
+    }
 }
 
 /// Parses every line before returning any command, so a bad line anywhere
-/// means nothing runs.
+/// means nothing is queued.
 ///
 /// Each line that is not blank is one JSON array of strings: the program, then
-/// its arguments, each of which stays one argument. Every argument is also
-/// rendered as shell syntax, since [`Command`] would hide a NUL byte from the
-/// rendering the runner shows and fail only when spawned.
-pub fn parse(input: &[u8]) -> Result<Vec<Command>, InputError> {
+/// its arguments, each of which stays one argument. Every argument must also be
+/// writable as shell syntax, since that is how commands are shown, so a NUL byte
+/// is refused here and not when the job starts.
+pub fn parse(input: &[u8]) -> Result<Vec<Argv>, InputError> {
     input
         .split(|&byte| byte == b'\n')
         .enumerate()
@@ -47,7 +69,7 @@ pub fn parse(input: &[u8]) -> Result<Vec<Command>, InputError> {
         .collect()
 }
 
-fn command(text: &[u8]) -> Result<Command, Problem> {
+fn command(text: &[u8]) -> Result<Argv, Problem> {
     let argv: Vec<String> = serde_json::from_slice(text).map_err(|error| {
         // serde_json counts lines within this one line; keep only the column.
         let full = error.to_string();
@@ -59,9 +81,6 @@ fn command(text: &[u8]) -> Result<Command, Problem> {
         };
         Problem::Json { message }
     })?;
-    render_shell(&argv).map_err(Problem::Unquotable)?;
-    let (program, args) = argv.split_first().ok_or(Problem::Empty)?;
-    let mut command = Command::new(program);
-    command.args(args);
-    Ok(command)
+    shell::quote(&argv).map_err(Problem::Unquotable)?;
+    Argv::new(argv).map_err(|_| Problem::Empty)
 }

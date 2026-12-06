@@ -26,8 +26,8 @@ use vai_proto::{
 use crate::client::Client;
 use crate::commands::{environment, millis, shown};
 use crate::error::Error;
-use crate::execute::Exit;
 use crate::provenance;
+use crate::run::Exit;
 
 /// The longest a `wait` blocks, whatever the caller asks for.
 const MAX_WAIT_SECS: u64 = 300;
