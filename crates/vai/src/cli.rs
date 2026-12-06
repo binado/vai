@@ -5,7 +5,7 @@ use std::time::Duration;
 use clap::{Args, Parser, Subcommand};
 
 use vai_exec::{Cancel, Capture, Options};
-use vai_proto::{SweepName, Target, Threads};
+use vai_proto::{ArrayName, Target, Threads};
 
 /// Parsed `vai` command-line arguments.
 #[derive(Debug, Parser)]
@@ -185,16 +185,16 @@ pub mod jobs {
         #[arg(long)]
         pub json: bool,
 
-        /// Submit every line of standard input as one job of this sweep.
+        /// Submit every line of standard input as one job of this array.
         #[arg(long, value_name = "NAME")]
-        pub sweep: Option<SweepName>,
+        pub array: Option<ArrayName>,
 
         /// The command, after `--`.
         #[arg(
             last = true,
             value_name = "ARGV",
-            required_unless_present = "sweep",
-            conflicts_with = "sweep"
+            required_unless_present = "array",
+            conflicts_with = "array"
         )]
         pub argv: Vec<String>,
     }
@@ -202,7 +202,7 @@ pub mod jobs {
     /// Arguments of `vai resubmit`.
     #[derive(Debug, Args)]
     pub struct Resubmit {
-        /// Jobs or sweeps: `<id>`, `<sweep>.<index>` or `<sweep>`.
+        /// Jobs or arrays: `<id>`, `<array>.<index>` or `<array>`.
         #[arg(value_name = "TARGET", required_unless_present = "stale")]
         pub targets: Vec<Target>,
 
@@ -214,7 +214,7 @@ pub mod jobs {
     /// Arguments of `vai ps`.
     #[derive(Debug, Args)]
     pub struct Ps {
-        /// Only this job or sweep.
+        /// Only this job or array.
         #[arg(value_name = "TARGET")]
         pub target: Option<Target>,
 
@@ -262,7 +262,7 @@ pub mod jobs {
     /// Arguments of `vai wait`.
     #[derive(Debug, Args)]
     pub struct Wait {
-        /// Jobs or sweeps: `<id>`, `<sweep>.<index>` or `<sweep>`.
+        /// Jobs or arrays: `<id>`, `<array>.<index>` or `<array>`.
         #[arg(value_name = "TARGET", required = true)]
         pub targets: Vec<Target>,
 
@@ -275,10 +275,10 @@ pub mod jobs {
         pub json: bool,
     }
 
-    /// Jobs or sweeps to act on.
+    /// Jobs or arrays to act on.
     #[derive(Debug, Args)]
     pub struct Targets {
-        /// Jobs or sweeps: `<id>`, `<sweep>.<index>` or `<sweep>`.
+        /// Jobs or arrays: `<id>`, `<array>.<index>` or `<array>`.
         #[arg(value_name = "TARGET", required = true)]
         pub targets: Vec<Target>,
     }
@@ -286,7 +286,7 @@ pub mod jobs {
     /// Arguments of `vai clean`.
     #[derive(Debug, Args)]
     pub struct Clean {
-        /// Jobs or sweeps: `<id>`, `<sweep>.<index>` or `<sweep>`. Without any, every finished job.
+        /// Jobs or arrays: `<id>`, `<array>.<index>` or `<array>`. Without any, every finished job.
         #[arg(value_name = "TARGET")]
         pub targets: Vec<Target>,
 

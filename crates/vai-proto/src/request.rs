@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Argv, Argvs, Provenance, SweepName, Target, Threads};
+use crate::{Argv, Argvs, ArrayName, Provenance, Target, Threads};
 
 /// What a client asks the daemon, one per line on the socket.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -13,8 +13,8 @@ use crate::{Argv, Argvs, Provenance, SweepName, Target, Threads};
 pub enum Request {
     /// Queue a job.
     Submit(Submit),
-    /// Queue a sweep: several jobs under one name.
-    SubmitSweep(SubmitSweep),
+    /// Queue an array: several jobs under one name.
+    SubmitArray(SubmitArray),
     /// List jobs.
     Status(Status),
     /// Wait for jobs to reach a final state.
@@ -81,12 +81,12 @@ impl Submit {
     }
 }
 
-/// The jobs of a sweep to queue, which share what the client captured when
+/// The jobs of an array to queue, which share what the client captured when
 /// it submitted them.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct SubmitSweep {
-    /// The sweep's name.
-    pub name: SweepName,
+pub struct SubmitArray {
+    /// The array's name.
+    pub name: ArrayName,
     /// The commands, in index order.
     pub argvs: Argvs,
     /// The directory every job runs in.
@@ -111,7 +111,7 @@ pub struct SubmitSweep {
     pub provenance: Option<Provenance>,
 }
 
-impl SubmitSweep {
+impl SubmitArray {
     /// One [`Submit`] per command, in index order.
     pub fn submits(&self) -> Vec<Submit> {
         self.argvs
@@ -133,7 +133,7 @@ impl SubmitSweep {
 /// Which jobs to list.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Status {
-    /// Only this job or sweep, if set.
+    /// Only this job or array, if set.
     #[serde(default)]
     pub target: Option<Target>,
     /// Only the jobs of this session, if set.
@@ -145,7 +145,7 @@ pub struct Status {
 /// stale job only changes when it is resubmitted.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Wait {
-    /// The jobs and sweeps to wait for.
+    /// The jobs and arrays to wait for.
     pub targets: Vec<Target>,
     /// Returns after this many milliseconds even if some jobs are not final;
     /// no limit when unset.
@@ -156,7 +156,7 @@ pub struct Wait {
 /// Jobs to cancel.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Cancel {
-    /// The jobs and sweeps to cancel.
+    /// The jobs and arrays to cancel.
     pub targets: Vec<Target>,
 }
 
@@ -164,7 +164,7 @@ pub struct Cancel {
 /// client.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Resubmit {
-    /// The jobs and sweeps named.
+    /// The jobs and arrays named.
     #[serde(default)]
     pub targets: Vec<Target>,
     /// Whether every stale job is meant, rather than `targets`.
@@ -237,7 +237,7 @@ impl Logs {
 /// Finished jobs to delete, with their directories.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Clean {
-    /// The jobs and sweeps named; none means every finished job. The daemon
+    /// The jobs and arrays named; none means every finished job. The daemon
     /// refuses the request if a named job is not final.
     #[serde(default)]
     pub targets: Vec<Target>,

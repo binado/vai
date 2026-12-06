@@ -5,70 +5,70 @@ use serde::{Deserialize, Serialize};
 
 use crate::{JobId, ParseError};
 
-/// What a command acts on: one job, by id or by its place in a sweep, or a
-/// whole sweep. Written `<id>`, `<sweep>.<index>` or `<sweep>`.
+/// What a command acts on: one job, by id or by its place in an array, or a
+/// whole array. Written `<id>`, `<array>.<index>` or `<array>`.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub enum Target {
     /// One job, by id.
     Job(JobId),
-    /// One job, by its place in a sweep.
-    SweepJob(SweepJob),
-    /// Every job of a sweep.
-    Sweep(SweepName),
+    /// One job, by its place in an array.
+    ArrayJob(ArrayJob),
+    /// Every job of an array.
+    Array(ArrayName),
 }
 
-/// A job named by its sweep and its index there, counting from 0.
+/// A job named by its array and its index there, counting from 0.
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
-pub struct SweepJob {
-    sweep: SweepName,
+pub struct ArrayJob {
+    array: ArrayName,
     index: usize,
 }
 
-impl SweepJob {
-    /// The job at `index` in `sweep`.
-    pub fn new(sweep: SweepName, index: usize) -> Self {
-        Self { sweep, index }
+impl ArrayJob {
+    /// The job at `index` in `array`.
+    pub fn new(array: ArrayName, index: usize) -> Self {
+        Self { array, index }
     }
 
-    /// The sweep.
-    pub fn sweep(&self) -> &SweepName {
-        &self.sweep
+    /// The array.
+    pub fn array(&self) -> &ArrayName {
+        &self.array
     }
 
-    /// The job's position in the sweep.
+    /// The job's position in the array.
     pub fn index(&self) -> usize {
         self.index
     }
 }
 
-/// A sweep's name: ASCII letters, digits, `-` and `_`, not only digits, so it
+/// An array's name: ASCII letters, digits, `-` and `_`, not only digits, so it
 /// is never mistaken for a job id and is safe as a file name.
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Hash, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
-pub struct SweepName(String);
+pub struct ArrayName(String);
 
-impl SweepName {
+impl ArrayName {
     /// The name as text.
     pub fn as_str(&self) -> &str {
         &self.0
     }
 }
 
-impl FromStr for SweepName {
+impl FromStr for ArrayName {
     type Err = ParseError;
 
     fn from_str(text: &str) -> Result<Self, ParseError> {
         let allowed = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_';
         let only_digits = text.bytes().all(|byte| byte.is_ascii_digit());
         if text.is_empty() || only_digits || !text.bytes().all(allowed) {
-            return Err(ParseError::SweepName(text.to_owned()));
+            return Err(ParseError::ArrayName(text.to_owned()));
         }
         Ok(Self(text.to_owned()))
     }
 }
 
-impl TryFrom<String> for SweepName {
+impl TryFrom<String> for ArrayName {
     type Error = ParseError;
 
     fn try_from(text: String) -> Result<Self, ParseError> {
@@ -76,13 +76,13 @@ impl TryFrom<String> for SweepName {
     }
 }
 
-impl From<SweepName> for String {
-    fn from(name: SweepName) -> Self {
+impl From<ArrayName> for String {
+    fn from(name: ArrayName) -> Self {
         name.0
     }
 }
 
-impl fmt::Display for SweepName {
+impl fmt::Display for ArrayName {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)
     }
@@ -97,16 +97,16 @@ impl FromStr for Target {
             return Ok(Self::Job(id));
         }
         match text.split_once('.') {
-            Some((sweep, index)) => {
-                let sweep = sweep.parse().map_err(|_| invalid())?;
+            Some((array, index)) => {
+                let array = array.parse().map_err(|_| invalid())?;
                 // Digits only: `usize::from_str` accepts a leading `+`.
                 if index.is_empty() || !index.bytes().all(|byte| byte.is_ascii_digit()) {
                     return Err(invalid());
                 }
                 let index = index.parse::<usize>().map_err(|_| invalid())?;
-                Ok(Self::SweepJob(SweepJob::new(sweep, index)))
+                Ok(Self::ArrayJob(ArrayJob::new(array, index)))
             }
-            None => text.parse().map(Self::Sweep).map_err(|_| invalid()),
+            None => text.parse().map(Self::Array).map_err(|_| invalid()),
         }
     }
 }
@@ -129,8 +129,8 @@ impl fmt::Display for Target {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Job(id) => id.fmt(f),
-            Self::SweepJob(job) => write!(f, "{}.{}", job.sweep, job.index),
-            Self::Sweep(name) => name.fmt(f),
+            Self::ArrayJob(job) => write!(f, "{}.{}", job.array, job.index),
+            Self::Array(name) => name.fmt(f),
         }
     }
 }

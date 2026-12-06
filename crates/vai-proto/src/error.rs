@@ -8,13 +8,13 @@ pub enum ParseError {
     #[error("`{0}` is not a job id")]
     JobId(String),
 
-    /// Not a job id, `<sweep>.<index>` or a sweep name.
-    #[error("`{0}` is not a job id, `<sweep>.<index>` or a sweep name")]
+    /// Not a job id, `<array>.<index>` or an array name.
+    #[error("`{0}` is not a job id, `<array>.<index>` or an array name")]
     Target(String),
 
-    /// Not a sweep name.
-    #[error("`{0}` is not a sweep name: use letters, digits, `-` and `_`, and not only digits")]
-    SweepName(String),
+    /// Not an array name.
+    #[error("`{0}` is not an array name: use letters, digits, `-` and `_`, and not only digits")]
+    ArrayName(String),
 
     /// Not a thread setting.
     #[error("`{0}` is not `auto`, `off` or a positive number of threads")]
@@ -28,7 +28,7 @@ pub enum ParseError {
     #[error("a command needs at least a program")]
     EmptyArgv,
 
-    /// A sweep without jobs.
-    #[error("a sweep needs at least one job")]
-    EmptySweep,
+    /// An array without jobs.
+    #[error("an array needs at least one job")]
+    EmptyArray,
 }

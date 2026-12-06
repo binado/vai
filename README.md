@@ -65,7 +65,7 @@ Since vai's own standard input carries the command list, the commands' standard 
 
 ```text
 vai submit [--cpus N] [--threads auto|N|off] [--label L] [--session ID] [--json] -- ARGV…
-vai submit --sweep NAME [--cpus N] … < jobs.jsonl
+vai submit --array NAME [--cpus N] … < jobs.jsonl
 vai ps [TARGET] [--all | --session ID] [--json]
 vai show TARGET
 vai logs TARGET [--tail N] [--follow] [--stderr]
@@ -81,7 +81,7 @@ vai daemon [--cpus N] [start | stop [--force] | restart | status]
 - A job runs `ARGV` directly, never through a shell, in the caller's current directory and with the caller's environment, both captured at submission. Environment variables that are not UTF-8 are left out, with a warning. Its standard input is `/dev/null`, and it leads its own process group.
 - On top of the captured environment, every job gets `VAI_JOB_ID` (its id) and `CUDA_VISIBLE_DEVICES` (empty: there are no GPUs yet). `--threads` chooses the thread variables `OMP_NUM_THREADS`, `OPENBLAS_NUM_THREADS`, `MKL_NUM_THREADS`, `JULIA_NUM_THREADS` and `RAYON_NUM_THREADS`: `auto` (default) sets them to `--cpus`, `N` sets them to `N` whatever `--cpus`, and `off` sets none, leaving the captured environment as is. The variables vai sets override captured values, and are recorded as `env_set` in the job's record once it starts.
 - Each job has a directory under the state directory, `$XDG_STATE_HOME/vai` or `~/.local/state/vai`: `jobs/<id>/meta.json` is its record (the same JSON `vai show` prints), and `stdout.log` and `stderr.log` receive its output directly. The environment is never written to disk in full (see Provenance). Nothing is deleted automatically; `vai clean` deletes directories on request. A job that was spawned by the daemon and ended as `succeeded`, `failed` or `cancelled` also has a `rusage` field in its record, so `vai show` and `ps --json` print it: `max_rss_bytes` (peak resident set size, including the descendants the command waited for) and `user_us` and `system_us` (CPU time in microseconds), from `wait4`. A job that could not start, was cancelled before it started, or was `lost` has none.
-- Ids are integers counting from 1, never reused. A `TARGET` is a job id (`12`), a job of a sweep (`grid.3`) or a whole sweep (`grid`); a sweep is a named group of jobs, see below.
+- Ids are integers counting from 1, never reused. A `TARGET` is a job id (`12`), a job of an array (`grid.3`) or a whole array (`grid`); an array is a named group of jobs, see below.
 - Any of these subcommands starts the daemon in the background when none is running, with its messages in `daemon.log`. `vai daemon` runs it in the foreground instead; `start`, `stop`, `restart` and `status` control the background one. `stop` is refused while jobs run, unless `--force`, which cancels them first. A daemon of another protocol version is refused with a hint to run `vai daemon restart`, which always stops the daemon with SIGTERM (its jobs keep running and are recovered) and starts a new one.
 - `--session` defaults to `$VAI_SESSION`. Sessions are labels, not access control. `vai ps` lists the caller's session, or every job without a session or with `--all`.
 
@@ -103,7 +103,7 @@ If the daemon dies (or the machine reboots) and starts again:
 Output:
 
 - `vai submit` prints the id, or `{"id": N}` with `--json`.
-- `vai ps` prints a table of id, state, CPUs, sweep target, label and the command as shell syntax; `--json` prints a JSON array of records.
+- `vai ps` prints a table of id, state, CPUs, array target, label and the command as shell syntax; `--json` prints a JSON array of records.
 - `vai logs` prints the job's standard output (`--stderr`: its standard error), or only its last `N` lines. `--follow` keeps printing what is written until the job ends.
 - `vai wait` returns when every job is final or stale, or when `--timeout` runs out, and prints one `<id> <state>` line per job, or `{"jobs": [records], "timed_out": bool}` with `--json`. If the daemon dies meanwhile, it restarts it and keeps waiting. It exits 0 when every job succeeded, 1 otherwise.
 - `vai cancel`, `vai resubmit` and `vai clean` print the ids they changed, one per line.
@@ -111,15 +111,15 @@ Output:
 
 Errors, such as an unknown id or a job larger than the budget, exit 1; usage errors exit 2. `DURATION` is a number of seconds, optionally followed by `s`, `m`, `h` or `d`.
 
-### Sweeps
+### Arrays
 
-`vai submit --sweep NAME < jobs.jsonl` queues many jobs at once under one name, the local equivalent of a job array. Standard input is the same JSON Lines as `vai run`: one argv array per line, blank lines skipped, every line checked before anything is queued, so a bad line anywhere (named in the error) submits nothing. Empty input is refused, since a sweep needs a job. Each line is a job of its own, with its own argv; `--cpus`, `--threads`, `--label` and `--session` apply to all of them, and the environment and directory are captured once.
+`vai submit --array NAME < jobs.jsonl` queues many jobs at once under one name, the local equivalent of a job array. Standard input is the same JSON Lines as `vai run`: one argv array per line, blank lines skipped, every line checked before anything is queued, so a bad line anywhere (named in the error) submits nothing. Empty input is refused, since an array needs a job. Each line is a job of its own, with its own argv; `--cpus`, `--threads`, `--label` and `--session` apply to all of them, and the environment and directory are captured once.
 
-- Job `i` (counting from 0, in input order) is the target `NAME.i`; `NAME` is the whole sweep. `ps`, `wait`, `cancel`, `pause`, `resume`, `resubmit`, `show` and `logs` accept them like job ids (`show` and `logs` need one job). `NAME` uses letters, digits, `-` and `_`, and is not only digits.
-- A sweep name is taken while any of its jobs exists, even when every job has ended; a duplicate is refused. `vai clean` removing the last job frees the name. A sweep has no file of its own: after a restart it is rebuilt from the `sweep` and `index` of its jobs' records.
-- Sweep jobs also get `VAI_SWEEP` (the name) and `VAI_SWEEP_INDEX` (the index), and their records have `sweep` and `index`. `vai ps` shows the target (`grid.3`) in the `SWEEP` column.
-- `vai submit --sweep` prints the ids one per line, in index order, or `{"sweep": NAME, "ids": [...]}` with `--json`.
-- After a daemon restart the queued jobs of a sweep are `stale` like any queued job; `vai resubmit NAME` queues them again when every job of the sweep is stale (otherwise name the stale jobs, such as `NAME.1`).
+- Job `i` (counting from 0, in input order) is the target `NAME.i`; `NAME` is the whole array. `ps`, `wait`, `cancel`, `pause`, `resume`, `resubmit`, `show` and `logs` accept them like job ids (`show` and `logs` need one job). `NAME` uses letters, digits, `-` and `_`, and is not only digits.
+- An array name is taken while any of its jobs exists, even when every job has ended; a duplicate is refused. `vai clean` removing the last job frees the name. An array has no file of its own: after a restart it is rebuilt from the `array` and `index` of its jobs' records.
+- Array jobs also get `VAI_ARRAY` (the name) and `VAI_ARRAY_INDEX` (the index), and their records have `array` and `index`. `vai ps` shows the target (`grid.3`) in the `ARRAY` column.
+- `vai submit --array` prints the ids one per line, in index order, or `{"array": NAME, "ids": [...]}` with `--json`.
+- After a daemon restart the queued jobs of an array are `stale` like any queued job; `vai resubmit NAME` queues them again when every job of the array is stale (otherwise name the stale jobs, such as `NAME.1`).
 
 Not implemented yet: GPUs. The daemon runs on Unix only.
 

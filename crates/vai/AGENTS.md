@@ -10,7 +10,7 @@ modules are private.
   positional (`None` or `-` is `Input::Stdin`), and `RunArgs::mode` resolves the flags
   into `Run` (private fields), which builds `vai_exec::Options`. It does not walk
   paths. `cli::jobs` holds the daemon subcommands' arguments, parsed with
-  `vai-proto`'s `FromStr` types (`Target`, `SweepName`, `Threads`) and the private
+  `vai-proto`'s `FromStr` types (`Target`, `ArrayName`, `Threads`) and the private
   `duration` parser. `daemon --cpus` reads `VAI_CPUS`; the hidden `--detach` is
   what a client passes when it starts the daemon.
 - **`client`** — `Client`: a blocking `UnixStream`, one JSON line per request and per
@@ -20,7 +20,7 @@ modules are private.
   `daemon.log`) and retries with backoff for 5 s. `request` turns
   `Response::Error` into `Error::Refused`, and a closed connection into
   `Error::DaemonGone`.
-- **`commands`** — one function per daemon subcommand. `submit` (with `--sweep`, it reads stdin with `input::parse`, so a bad line or empty input submits nothing, and sends one `SubmitSweep`) and `resubmit`
+- **`commands`** — one function per daemon subcommand. `submit` (with `--array`, it reads stdin with `input::parse`, so a bad line or empty input submits nothing, and sends one `SubmitArray`) and `resubmit`
   capture the UTF-8 environment and the current directory, and `submit` its provenance. `wait` reconnects and
   resends with the remaining timeout on `DaemonGone`; `logs --follow` asks the
   daemon for the job's state and reads the log file itself every 200 ms.

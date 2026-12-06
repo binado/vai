@@ -17,16 +17,16 @@ and `wait4` (reaping a job's leader with its rusage; `nix` does not expose `wait
   next_id, now, alive)` rebuilds the state after a restart (running → orphaned or
   lost, queued → stale) and returns the ids whose record changed;
   `check_resubmit` and `resubmit` queue a stale job again, and `withdraw` forgets a job
-  that was just submitted and could not be stored. `submit_sweep(name, submits, now)` queues a sweep's jobs together (indexed from 0, all or nothing; a
-  name is taken while any of its jobs exists); `State` keeps per sweep only its jobs by index, for `resolve` and name uniqueness, and `restore` rebuilds
-  sweeps from the `sweep` and `index` of the records. `finished(older_than_ms, now)` lists the final
-  jobs (by end time) and `forget` drops final ones, and a sweep left without jobs,
+  that was just submitted and could not be stored. `submit_array(name, submits, now)` queues an array's jobs together (indexed from 0, all or nothing; a
+  name is taken while any of its jobs exists); `State` keeps per array only its jobs by index, for `resolve` and name uniqueness, and `restore` rebuilds
+  arrays from the `array` and `index` of the records. `finished(older_than_ms, now)` lists the final
+  jobs (by end time) and `forget` drops final ones, and an array left without jobs,
   refusing the whole set when one is not final (`StateError::NotFinal`). Only `restore` can leave the reserved
   CPUs above a shrunk capacity; `start` asserts that scheduling never does.
 - **`schedule`** — `schedule(&mut State) -> Vec<Start>`: FIFO with backfill over the
   queued jobs. It decides with a local free-CPU count, then calls the crate-private
   `State::start` for each job it picked.
-- **`environment`** — `job_env(&JobRecord)`: the variables vai sets for a job (thread variables per `threads`, `CUDA_VISIBLE_DEVICES`, `VAI_JOB_ID`); pure. The server computes them at spawn, `process::spawn` applies them over the submitted environment, and they are recorded in the job's `env_set` with the process. It also sets `VAI_SWEEP` and `VAI_SWEEP_INDEX` for a sweep job.
+- **`environment`** — `job_env(&JobRecord)`: the variables vai sets for a job (thread variables per `threads`, `CUDA_VISIBLE_DEVICES`, `VAI_JOB_ID`); pure. The server computes them at spawn, `process::spawn` applies them over the submitted environment, and they are recorded in the job's `env_set` with the process. It also sets `VAI_ARRAY` and `VAI_ARRAY_INDEX` for an array job.
 - **`paths`** — `Paths`: `$XDG_STATE_HOME/vai` (absolute only) or
   `~/.local/state/vai`, and the files under it (`vai.sock`, `daemon.lock`,
   `daemon.log`, `next_id`, `jobs/<id>/{meta.json,stdout.log,stderr.log}`). `from_env` finds the directory with `etcetera`'s base strategy (XDG on Linux and macOS, so `~/.local/state` there too) and reads the process environment; tests use `new`.
@@ -45,7 +45,7 @@ and `wait4` (reaping a job's leader with its rusage; `nix` does not expose `wait
   sits in a `std::sync::Mutex`, locked once per request or scheduling pass and never
   across an `.await`. A `Notify` wakes the scheduler; each spawned job gets a task
   that waits for its child, each orphan one that probes its group; a panic in one
-  ends its job as failed (`spawn_job_task`). `SubmitSweep` writes `next_id` and every job's record, and withdraws the whole sweep (state and files) if any write fails. A job's record is written as running before its process is spawned, then again with the process; a failed first write ends the job as failed without spawning it. A cancelled job keeps its CPUs until its whole group is gone, and a
+  ends its job as failed (`spawn_job_task`). `SubmitArray` writes `next_id` and every job's record, and withdraws the whole array (state and files) if any write fails. A job's record is written as running before its process is spawned, then again with the process; a failed first write ends the job as failed without spawning it. A cancelled job keeps its CPUs until its whole group is gone, and a
   shutdown stops scheduling before it cancels. SIGTERM and SIGINT stop the daemon
   and leave jobs running; `signal_stop` does the same to a daemon of any protocol.
 
