@@ -2205,7 +2205,7 @@ dependencies = [
 
 [[package]]
 name = "vai"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "clap",
  "console",
@@ -2224,7 +2224,7 @@ dependencies = [
 
 [[package]]
 name = "vai-api"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "etcetera",
  "serde",
@@ -2236,7 +2236,7 @@ dependencies = [
 
 [[package]]
 name = "vai-daemon"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "nix 0.32.0",
  "num_cpus",
@@ -2251,7 +2251,7 @@ dependencies = [
 
 [[package]]
 name = "vai-tui"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "ratatui",
  "shlex",
