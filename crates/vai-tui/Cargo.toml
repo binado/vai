@@ -1,0 +1,21 @@
+[package]
+name = "vai-tui"
+description = "A terminal UI for the vai daemon: the job queue, with logs, cancel and resubmit"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+documentation = "https://docs.rs/vai-tui"
+readme = "README.md"
+keywords = ["tui", "scheduler", "jobs", "ratatui"]
+categories = ["command-line-utilities"]
+exclude = ["AGENTS.md", "CLAUDE.md"]
+
+[dependencies]
+ratatui = "0.30"
+shlex = "2.0"
+vai-api = { version = "0.3.0", path = "../vai-api" }
+
+[dev-dependencies]
+tempfile = "3.20"

@@ -45,10 +45,29 @@ pub(crate) fn spawn(
         .stdout(stdout)
         .stderr(stderr)
         .process_group(0)
-        .spawn()?;
+        .spawn()
+        .map_err(|error| spawn_error(record, error))?;
     let pid = child.id();
     let process = Process::new(pid).map_err(io::Error::other)?;
     Ok((child, process))
+}
+
+/// Says what could not start: the program is looked up in the `PATH` the job
+/// was submitted with, and the working directory must exist.
+fn spawn_error(record: &JobRecord, error: io::Error) -> io::Error {
+    if error.kind() != io::ErrorKind::NotFound {
+        return error;
+    }
+    let program = record.argv().program();
+    let message = if record.cwd().is_dir() {
+        format!("{program}: command not found in the PATH the job was submitted with")
+    } else {
+        format!(
+            "the working directory {} does not exist",
+            record.cwd().display()
+        )
+    };
+    io::Error::new(io::ErrorKind::NotFound, message)
 }
 
 /// Reaps `child`, blocking the calling thread until it exits: its exit

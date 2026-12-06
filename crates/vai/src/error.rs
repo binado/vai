@@ -42,6 +42,10 @@ pub enum Error {
     #[error("mcp: {0}")]
     Mcp(String),
 
+    /// The terminal UI failed.
+    #[error("tui: {0}")]
+    Tui(std::io::Error),
+
     /// The daemon itself failed.
     #[error(transparent)]
     Daemon(#[from] DaemonError),

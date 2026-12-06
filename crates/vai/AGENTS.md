@@ -22,7 +22,7 @@ modules are private.
   actions are `Client::start_daemon` / `stop_daemon` / `is_running`, and `restart`
   uses `signal_stop`, which works whatever protocol the old daemon speaks. The hidden
   `daemon --state-dir` is what the client passes so that the daemon it starts uses the
-  client's `Paths`.
+  client's `Paths`. `tui` is `vai_tui::run` over `client()`; its io errors are `Error::Tui`.
 - **`mcp`** — `vai mcp`: a server on the official `rmcp` SDK over stdio (`#[tool_router]`,
   one tool per daemon request), on the runtime `main` builds. It creates a session id
   (`mcp-<ms hex>-<pid>`), tags every submit with it and filters `status` by it.
@@ -56,6 +56,7 @@ modules are private.
 vai run [INPUT] [--cpus N] [--threads auto|N|off] [--label L] [--session ID]
 vai submit | resubmit | ps | show | logs | wait | cancel | clean | daemon   # see README.md
 vai mcp
+vai tui
 ```
 
 A bare `vai` prints the subcommands and exits 2. `run` has no `-j`, `--keep-going`,

@@ -9,11 +9,13 @@ directly, never through a shell. It works with any producer of argv arrays (`axe
 lives in a separate project, [axes](https://github.com/binado/axes), and must not
 come back here. `README.md` is the user-facing specification.
 
-Three crates under `crates/`, each with its own `AGENTS.md`:
+Four crates under `crates/`, each with its own `AGENTS.md`:
 
 ```text
 vai (bin) ──▶ vai-daemon  State + schedule() + Store + serve() over a Unix socket (tokio)
     │              │
+    ├────▶ vai-tui   ratatui terminal UI over the Client (`vai tui`)
+    │         │
     └────▶ vai-api ◀─┘ ids, states, targets, records, requests, responses (serde),
                         and with `client` (default) the async `Client` and `Paths` (tokio)
 ```

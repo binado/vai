@@ -121,6 +121,10 @@ Errors, such as an unknown id or a job larger than the budget, exit 1; usage err
 
 Not implemented yet: GPUs. The daemon runs on Unix only.
 
+## Terminal UI
+
+`vai tui` shows the queue (id, command, status) and refreshes it every second; statuses are green (succeeded), red (failed, lost) or yellow (queued, running). Keys: `↑`/`↓` or `j`/`k` select, `n` opens a prompt for a new command (split like a shell would, never run through one; Enter submits it from the directory `vai tui` was started in, Esc cancels), `l` opens the job's stdout log in `$VISUAL` or `$EDITOR` (`vi` by default), `e` its stderr log, `c` cancels it, `r` resubmits it (stale jobs only), `q` or `Esc` quits.
+
 ## MCP
 
 `vai mcp` serves the daemon to an agent over the Model Context Protocol on standard input and output, so a client such as an editor or an agent can run it as a server:

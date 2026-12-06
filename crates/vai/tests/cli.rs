@@ -218,7 +218,7 @@ fn bare_vai_is_a_usage_error_and_lists_the_subcommands() {
     let home = Home::new();
     let output = home.with_input(&[], "");
     assert_eq!(output.status.code(), Some(2));
-    for name in ["run", "submit", "ps", "wait", "cancel", "daemon"] {
+    for name in ["run", "submit", "ps", "wait", "cancel", "daemon", "tui"] {
         assert!(
             stderr(&output).contains(name),
             "{name}: {}",
