@@ -46,6 +46,8 @@ pub enum Command {
     Daemon(jobs::Daemon),
     /// Serve the daemon's jobs to an agent over MCP on standard input and output.
     Mcp,
+    /// Browse the queue in a terminal UI.
+    Tui,
 }
 
 /// Arguments of `vai run`.

@@ -1,7 +1,7 @@
 # vai-tui
 
-A ratatui terminal UI over `vai_api::Client`; the `vai-tui` binary is a few lines over
-`run`. No behavior of its own beyond display and key handling.
+A ratatui terminal UI over `vai_api::Client`; a library, run by `vai tui` (the `vai` crate
+calls `run` with its own client, so the daemon is started with that binary). No behavior of its own beyond display and key handling.
 
 ## Modules
 

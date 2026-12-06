@@ -15,7 +15,6 @@ exclude = ["AGENTS.md", "CLAUDE.md"]
 [dependencies]
 ratatui = "0.30"
 shlex = "2.0"
-tokio = { version = "1.47", features = ["macros", "rt"] }
 vai-api = { version = "0.3.0", path = "../vai-api" }
 
 [dev-dependencies]

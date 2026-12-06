@@ -324,3 +324,9 @@ async fn status(client: &Client) -> Result<Exit, Error> {
     );
     Ok(Exit::Success)
 }
+
+/// `vai tui`: the terminal UI over this user's daemon.
+pub(crate) async fn tui() -> Result<Exit, Error> {
+    vai_tui::run(client()?).await.map_err(Error::Tui)?;
+    Ok(Exit::Success)
+}

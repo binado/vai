@@ -23,6 +23,7 @@ tokio = { version = "1.47", features = ["rt"] }
 shlex = "2.0"
 thiserror = "2.0"
 vai-daemon = { version = "0.3.0", path = "../vai-daemon" }
+vai-tui = { version = "0.3.0", path = "../vai-tui" }
 vai-api = { version = "0.3.0", path = "../vai-api" }
 
 [dev-dependencies]

@@ -2219,6 +2219,7 @@ dependencies = [
  "tokio",
  "vai-api",
  "vai-daemon",
+ "vai-tui",
 ]
 
 [[package]]
@@ -2255,7 +2256,6 @@ dependencies = [
  "ratatui",
  "shlex",
  "tempfile",
- "tokio",
  "vai-api",
 ]
 

@@ -60,5 +60,6 @@ async fn dispatch(command: &Command) -> Result<Exit, Error> {
             None => unreachable!("served before the runtime"),
         },
         Command::Mcp => mcp::serve().await,
+        Command::Tui => commands::tui().await,
     }
 }
