@@ -1,21 +1,20 @@
 # Agent guidelines
 
 vai is a command runner. It reads JSON Lines, one argv array of strings per line,
-from standard input or a file, and runs each line as a command, up to N at once
-(`-j`), with each command's output grouped until it finishes. Commands are spawned
+from standard input or a file, and runs each line as a command (`vai run`) as one
+job array of the daemon, under a shared CPU budget, with each command's output
+grouped. Commands are spawned
 directly, never through a shell. It works with any producer of argv arrays (`axes
 --json`, `jq -c`, …); do not add behavior specific to one tool. Template expansion
 lives in a separate project, [axes](https://github.com/binado/axes), and must not
 come back here. `README.md` is the user-facing specification.
 
-Four crates under `crates/`, each with its own `AGENTS.md`:
+Three crates under `crates/`, each with its own `AGENTS.md`:
 
 ```text
-vai (bin) ──▶ vai-exec    Vec<Command> + Options + Observer ─▶ Report   (`vai run`)
-    │
-    ├──────▶ vai-daemon  State + schedule() + Store + serve() over a Unix socket (tokio)
-    │            │
-    └──────▶ vai-proto ◀─┘ ids, states, targets, records, handshake, requests, responses (serde)
+vai (bin) ──▶ vai-daemon  State + schedule() + Store + serve() over a Unix socket (tokio)
+    │              │
+    └────▶ vai-proto ◀─┘ ids, states, targets, records, handshake, requests, responses (serde)
 ```
 
 `DESIGN.md` (local, not tracked) describes the per-user daemon that runs jobs
@@ -24,11 +23,10 @@ under a shared CPU budget. Milestone M0 is built: `vai run`, and `submit`, `ps`,
 Arrays, provenance and GPUs are not.
 The binary, through `vai-daemon`, is Unix only.
 
-The binary parses the input into `Vec<Command>` and presents the run. `vai-exec` is
-free of the input format, clap, indicatif and console. `vai-proto` is free of tokio,
+The binary parses the input into `Vec<Argv>` and `vai run` is a thin client of the
+daemon: it submits them as an array, waits and prints. `vai-proto` is free of tokio,
 I/O and the CLI crates, so every client can use it. Check with
-`cargo tree -p vai-exec` and `cargo tree -p vai-proto`. All share `version.workspace`
-and release together.
+`cargo tree -p vai-proto`. Both share `version.workspace` and release together.
 
 ## Conventions
 
@@ -54,13 +52,12 @@ cargo clippy --workspace --all-targets -- -D warnings
 
 # single test / single file
 cargo test -p vai --test cli reads_commands_from_standard_input
-cargo test -p vai-exec --test run
 cargo test -p vai-daemon --test schedule
 cargo test -p vai-daemon --test server
 cargo test -p vai --test daemon   # includes the M0 acceptance test
 
 # run the CLI without installing
-printf '%s\n' '["echo","a"]' '["echo","b"]' | cargo run -p vai -- run -j2
+printf '%s\n' '["echo","a"]' '["echo","b"]' | cargo run -p vai -- run --cpus 2
 ```
 
 ## Testing
@@ -71,6 +68,5 @@ in each crate's `AGENTS.md`.
 
 ## Documentation
 
-`README.md` is the user-facing input format and CLI specification;
-`crates/vai-exec/README.md` is checked as a doctest. Any input-format, argv-boundary,
+`README.md` is the user-facing input format and CLI specification. Any input-format, argv-boundary,
 or execution behavior change requires a matching README update.

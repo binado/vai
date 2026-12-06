@@ -26,11 +26,6 @@ pub fn failure() -> Style {
     Style::new().red().for_stderr()
 }
 
-/// The style of a success mark.
-pub fn success() -> Style {
-    Style::new().green().for_stderr()
-}
-
 /// The style of secondary text.
 pub fn dim() -> Style {
     Style::new().dim().for_stderr()

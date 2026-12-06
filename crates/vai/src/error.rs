@@ -30,10 +30,6 @@ pub enum Error {
     #[error(transparent)]
     Input(#[from] InputError),
 
-    /// A command could not be run, or shown as shell syntax.
-    #[error(transparent)]
-    Exec(#[from] vai_exec::Error),
-
     /// The command given after `--` is not a command.
     #[error(transparent)]
     Argv(#[from] ParseError),

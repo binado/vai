@@ -1,6 +1,8 @@
 //! The daemon subcommands, against a real daemon started by the client in a
 //! state directory of its own.
 
+mod common;
+
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
@@ -10,99 +12,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
-/// A state directory, and the daemon a client starts in it. Dropping it
-/// stops the daemon and its jobs.
-struct Home {
-    dir: TempDir,
-}
-
-impl Home {
-    fn new() -> Self {
-        // Short, so the socket path fits in `sun_path`.
-        let dir = tempfile::Builder::new().tempdir_in("/tmp").unwrap();
-        Self { dir }
-    }
-
-    fn state(&self) -> PathBuf {
-        self.dir.path().join("vai")
-    }
-
-    fn command(&self, arguments: &[&str]) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_vai"));
-        command
-            .args(arguments)
-            .env("XDG_STATE_HOME", self.dir.path())
-            .env("VAI_CPUS", "4")
-            .env_remove("VAI_SESSION")
-            .stdin(Stdio::null());
-        command
-    }
-
-    fn vai(&self, arguments: &[&str]) -> Output {
-        self.command(arguments).output().unwrap()
-    }
-
-    /// Runs `arguments`, checks that they succeed, and returns stdout.
-    fn ok(&self, arguments: &[&str]) -> String {
-        let output = self.vai(arguments);
-        assert!(
-            output.status.success(),
-            "{arguments:?}: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        String::from_utf8(output.stdout).unwrap()
-    }
-
-    fn json(&self, arguments: &[&str]) -> Value {
-        serde_json::from_str(&self.ok(arguments)).unwrap()
-    }
-
-    fn submit(&self, arguments: &[&str]) -> u64 {
-        let mut all = vec!["submit", "--json"];
-        all.extend_from_slice(arguments);
-        self.json(&all)["id"].as_u64().unwrap()
-    }
-
-    /// Runs `vai submit --array` with `lines` on its standard input.
-    fn submit_array(&self, arguments: &[&str], lines: &str) -> Output {
-        let mut child = self
-            .command(&["submit", "--array"])
-            .args(arguments)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        child
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(lines.as_bytes())
-            .unwrap();
-        child.wait_with_output().unwrap()
-    }
-
-    fn state_of(&self, id: u64) -> String {
-        self.json(&["show", &id.to_string()])["state"]
-            .as_str()
-            .unwrap()
-            .to_owned()
-    }
-
-    fn until(&self, what: &str, mut done: impl FnMut() -> bool) {
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while !done() {
-            assert!(Instant::now() < deadline, "timed out waiting for {what}");
-            std::thread::sleep(Duration::from_millis(20));
-        }
-    }
-}
-
-impl Drop for Home {
-    fn drop(&mut self) {
-        let _ = self.vai(&["daemon", "stop", "--force"]);
-    }
-}
+use common::Home;
 
 fn assert_failure(output: &Output, code: i32, message: &str) {
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -292,7 +202,7 @@ const THREE_JOBS: &str = concat!(
 );
 
 #[test]
-fn a_array_runs_its_jobs_and_answers_to_its_targets() {
+fn an_array_runs_its_jobs_and_answers_to_its_targets() {
     let home = Home::new();
     let output = home.submit_array(&["grid", "--json"], THREE_JOBS);
     assert!(output.status.success());
@@ -333,7 +243,7 @@ fn a_array_runs_its_jobs_and_answers_to_its_targets() {
 }
 
 #[test]
-fn a_array_job_sees_its_array_and_index() {
+fn an_array_job_sees_its_array_and_index() {
     let home = Home::new();
     let lines = "[\"env\"]\n[\"env\"]\n";
     let output = home.submit_array(&["grid"], lines);
@@ -375,7 +285,7 @@ fn cleaning_a_whole_array_frees_its_name() {
 }
 
 #[test]
-fn a_array_job_can_be_cancelled_by_its_target() {
+fn an_array_job_can_be_cancelled_by_its_target() {
     let home = Home::new();
     home.submit_array(
         &["grid"],
@@ -420,7 +330,7 @@ fn a_bad_array_submits_nothing() {
 }
 
 #[test]
-fn a_array_survives_a_daemon_crash_without_a_file_of_its_own() {
+fn an_array_survives_a_daemon_crash_without_a_file_of_its_own() {
     let home = Home::new();
     home.submit_array(&["grid"], "[\"sleep\", \"30\"]\n[\"true\"]\n[\"true\"]\n");
     home.until("the array's jobs to start", || {
