@@ -16,8 +16,8 @@ pub(super) struct Connection {
 
 impl Connection {
     /// Connects to a running daemon; `None` when none listens, or when the
-    /// one listening closes the connection before its handshake because it
-    /// is stopping.
+    /// one listening resets or closes the connection before its handshake
+    /// because it is stopping.
     pub(super) async fn open(paths: &Paths) -> Result<Option<Self>, Error> {
         let socket = paths.socket();
         let stream = match UnixStream::connect(&socket).await {
@@ -25,7 +25,9 @@ impl Connection {
             Err(error)
                 if matches!(
                     error.kind(),
-                    io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
+                    io::ErrorKind::NotFound
+                        | io::ErrorKind::ConnectionRefused
+                        | io::ErrorKind::ConnectionReset
                 ) =>
             {
                 return Ok(None);
