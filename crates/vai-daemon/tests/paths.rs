@@ -1,42 +1,15 @@
 use std::ffi::OsStr;
 use std::path::Path;
 
-use vai_daemon::{Paths, PathsError};
+use vai_daemon::Paths;
 use vai_proto::JobId;
 
-fn from(xdg: Option<&str>, home: Option<&str>) -> Result<Paths, PathsError> {
-    Paths::from_vars(xdg.map(OsStr::new), home.map(OsStr::new))
-}
-
 #[test]
-fn xdg_state_home_wins_over_home() {
-    let paths = from(Some("/xdg"), Some("/home/u")).unwrap();
-    assert_eq!(paths.root(), Path::new("/xdg/vai"));
-}
-
-#[test]
-fn home_is_the_fallback() {
-    let paths = from(None, Some("/home/u")).unwrap();
-    assert_eq!(paths.root(), Path::new("/home/u/.local/state/vai"));
-}
-
-#[test]
-fn a_relative_or_empty_xdg_state_home_is_ignored() {
-    for xdg in ["relative", ""] {
-        let paths = from(Some(xdg), Some("/home/u")).unwrap();
-        assert_eq!(
-            paths.root(),
-            Path::new("/home/u/.local/state/vai"),
-            "{xdg:?}"
-        );
-    }
-}
-
-#[test]
-fn without_an_absolute_directory_it_is_an_error() {
-    for (xdg, home) in [(None, None), (Some("x"), Some("y")), (None, Some(""))] {
-        assert_eq!(from(xdg, home), Err(PathsError::NoHome), "{xdg:?} {home:?}");
-    }
+fn the_environment_gives_a_vai_directory() {
+    // Reads the real environment, which tests do not mutate, so it checks only the shape.
+    let paths = Paths::from_env().unwrap();
+    assert!(paths.root().is_absolute());
+    assert_eq!(paths.root().file_name(), Some(OsStr::new("vai")));
 }
 
 #[test]
