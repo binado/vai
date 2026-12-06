@@ -12,6 +12,7 @@ vai tui
 | ---------- | ------------------------------------------------- |
 | `↓` / `j`  | select the next job                               |
 | `↑` / `k`  | select the previous job                           |
+| `n`        | type a command and submit it (Enter, Esc cancels) |
 | `l`        | open the job's stdout log in `$VISUAL`/`$EDITOR`  |
 | `e`        | open the job's stderr log                         |
 | `c`        | cancel the job                                    |

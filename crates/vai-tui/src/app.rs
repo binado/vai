@@ -1,5 +1,5 @@
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
-use vai_api::{JobId, JobRecord, LogStream};
+use vai_api::{Argv, JobId, JobRecord, LogStream};
 
 /// What a key asks the event loop to do.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -9,6 +9,8 @@ pub enum Action {
     Logs(JobId, LogStream),
     Cancel(JobId),
     Resubmit(JobId),
+    /// Submit a new command.
+    Submit(Argv),
 }
 
 /// The jobs on screen, the selected one and the last message.
@@ -17,6 +19,8 @@ pub struct App {
     jobs: Vec<JobRecord>,
     selected: usize,
     status: Option<String>,
+    /// The command being typed, while the prompt is open.
+    input: Option<String>,
 }
 
 impl App {
@@ -41,6 +45,11 @@ impl App {
         self.status.as_deref()
     }
 
+    /// The text of the open prompt, if there is one.
+    pub fn input(&self) -> Option<&str> {
+        self.input.as_deref()
+    }
+
     pub fn set_status(&mut self, message: impl Into<String>) {
         self.status = Some(message.into());
     }
@@ -60,6 +69,9 @@ impl App {
         if key.kind == KeyEventKind::Release {
             return None;
         }
+        if self.input.is_some() {
+            return self.handle_input_key(key);
+        }
         let id = self.selected().map(JobRecord::id);
         match key.code {
             KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
@@ -78,7 +90,41 @@ impl App {
             KeyCode::Char('e') => id.map(|id| Action::Logs(id, LogStream::Stderr)),
             KeyCode::Char('c') => id.map(Action::Cancel),
             KeyCode::Char('r') => id.map(Action::Resubmit),
+            KeyCode::Char('n') => {
+                self.input = Some(String::new());
+                None
+            }
             _ => None,
         }
     }
+
+    /// A key while the prompt is open: Enter submits the line, Esc closes it.
+    fn handle_input_key(&mut self, key: KeyEvent) -> Option<Action> {
+        let input = self.input.as_mut()?;
+        match key.code {
+            KeyCode::Esc => self.input = None,
+            KeyCode::Backspace => {
+                input.pop();
+            }
+            KeyCode::Char(c) => input.push(c),
+            KeyCode::Enter => {
+                let line = self.input.take()?;
+                return match parse_command(&line) {
+                    Ok(argv) => Some(Action::Submit(argv)),
+                    Err(message) => {
+                        self.status = Some(message);
+                        None
+                    }
+                };
+            }
+            _ => {}
+        }
+        None
+    }
+}
+
+/// Splits `line` like a shell would, without running one.
+fn parse_command(line: &str) -> Result<Argv, String> {
+    let words = shlex::split(line).ok_or("cannot parse the command: unbalanced quotes")?;
+    Argv::new(words).map_err(|_| "empty command".to_owned())
 }

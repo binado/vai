@@ -6,7 +6,9 @@ calls `run` with its own client, so the daemon is started with that binary). No 
 ## Modules
 
 - **`app`** — `App` (jobs, selection, status line) and `Action`. `handle_key` is pure:
-  it moves the selection or returns the `Action` to perform. `set_jobs` keeps the
+  it moves the selection or returns the `Action` to perform. `n` opens a one-line
+  prompt (`input`) that takes over the keys; Enter splits the line with `shlex` into
+  `Action::Submit` (a parse error goes to the status line), Esc closes it. `set_jobs` keeps the
   selection on the same job id across refreshes.
 - **`ui`** — `render(frame, &App)`: the queue table (id, command, status; semaphore
   colors in `status_color`), the status line and the keymap bar.

@@ -10,6 +10,7 @@ use crate::App;
 const KEYS: &[(&str, &str)] = &[
     ("q", "quit"),
     ("↑↓/jk", "select"),
+    ("n", "new"),
     ("l", "logs"),
     ("e", "stderr"),
     ("c", "cancel"),
@@ -65,7 +66,15 @@ pub fn render(frame: &mut Frame, app: &App) {
     let mut state = TableState::default().with_selected(app.selected_index());
     frame.render_stateful_widget(table, table_area, &mut state);
 
-    frame.render_widget(Paragraph::new(app.status().unwrap_or("")), status_area);
+    let status = match app.input() {
+        Some(input) => Line::from(vec![
+            Span::styled("run: ", Style::new().cyan().bold()),
+            Span::raw(input.to_owned()),
+            Span::styled("█", Style::new().cyan()),
+        ]),
+        None => Line::from(app.status().unwrap_or("").to_owned()),
+    };
+    frame.render_widget(Paragraph::new(status), status_area);
 
     let mut spans = Vec::new();
     for (key, what) in KEYS {

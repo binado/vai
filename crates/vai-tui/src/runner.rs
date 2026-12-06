@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use ratatui::DefaultTerminal;
 use ratatui::crossterm::event::{self, Event};
-use vai_api::{Client, JobId, LogStream, Status, Target};
+use vai_api::{Client, JobId, LogStream, Status, SubmitOptions, Target};
 
 use crate::{Action, App, render};
 
@@ -42,6 +42,10 @@ async fn event_loop(terminal: &mut DefaultTerminal, client: &Client) -> io::Resu
                 Action::Cancel(id) => {
                     let result = client.cancel(vec![Target::Job(id)]).await;
                     report(&mut app, result.map(|_| format!("cancelled {id}")));
+                }
+                Action::Submit(argv) => {
+                    let result = client.submit(argv, SubmitOptions::new()).await;
+                    report(&mut app, result.map(|id| format!("submitted {id}")));
                 }
                 Action::Resubmit(id) => {
                     let result = client.resubmit(vec![Target::Job(id)]).await;

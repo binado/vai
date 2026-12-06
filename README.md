@@ -123,7 +123,7 @@ Not implemented yet: GPUs. The daemon runs on Unix only.
 
 ## Terminal UI
 
-`vai tui` shows the queue (id, command, status) and refreshes it every second; statuses are green (succeeded), red (failed, lost) or yellow (queued, running). Keys: `↑`/`↓` or `j`/`k` select, `l` opens the job's stdout log in `$VISUAL` or `$EDITOR` (`vi` by default), `e` its stderr log, `c` cancels it, `r` resubmits it (stale jobs only), `q` or `Esc` quits.
+`vai tui` shows the queue (id, command, status) and refreshes it every second; statuses are green (succeeded), red (failed, lost) or yellow (queued, running). Keys: `↑`/`↓` or `j`/`k` select, `n` opens a prompt for a new command (split like a shell would, never run through one; Enter submits it from the directory `vai tui` was started in, Esc cancels), `l` opens the job's stdout log in `$VISUAL` or `$EDITOR` (`vi` by default), `e` its stderr log, `c` cancels it, `r` resubmits it (stale jobs only), `q` or `Esc` quits.
 
 ## MCP
 

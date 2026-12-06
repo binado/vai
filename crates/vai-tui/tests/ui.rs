@@ -98,3 +98,12 @@ fn an_empty_queue_still_renders() {
     assert!(row(&buffer, 1).contains("COMMAND"));
     assert!(row(&buffer, 9).contains("quit"));
 }
+
+#[test]
+fn shows_the_prompt_while_typing() {
+    let mut app = app();
+    app.handle_key(key(KeyCode::Char('n')));
+    app.handle_key(key(KeyCode::Char('l')));
+    app.handle_key(key(KeyCode::Char('s')));
+    assert!(row(&draw(&app), 8).contains("run: ls"));
+}
