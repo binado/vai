@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
 
 use thiserror::Error;
-use vai_proto::{
+use vai_api::{
     ArrayJob, ArrayName, Exit, JobId, JobRecord, JobState, Process, Rusage, Submit, Target,
     TransitionError,
 };

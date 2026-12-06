@@ -3,7 +3,7 @@
 use std::io::Read;
 
 use thiserror::Error;
-use vai_proto::Argv;
+use vai_api::Argv;
 
 use crate::cli::Input;
 use crate::error::Error;

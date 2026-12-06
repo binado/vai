@@ -6,7 +6,7 @@ use std::io::Read;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-use vai_proto::{GitRecord, Provenance};
+use crate::{GitRecord, Provenance};
 
 /// Variables whose values are stored in full, besides the prefixes below.
 const ALLOWED: &[&str] = &[
@@ -29,7 +29,7 @@ const EXTRA_ALLOWED: &str = "VAI_ENV_ALLOW";
 const DIFF_CAP: usize = 1024 * 1024;
 
 /// The provenance of a job submitted from `cwd` with `env`.
-pub fn capture(cwd: &Path, env: &BTreeMap<String, String>) -> Provenance {
+pub(crate) fn capture(cwd: &Path, env: &BTreeMap<String, String>) -> Provenance {
     let provenance = Provenance::new(environment(env));
     match checkout(cwd, DIFF_CAP) {
         Some(checkout) => provenance.with_checkout(checkout),

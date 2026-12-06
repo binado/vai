@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use nix::sys::signal::{Signal, killpg};
 use nix::unistd::Pid;
-use vai_proto::{Exit, JobRecord, Process, Rusage};
+use vai_api::{Exit, JobRecord, Process, Rusage};
 use wait4::Wait4;
 
 use crate::Store;

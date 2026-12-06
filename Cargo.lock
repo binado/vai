@@ -1067,15 +1067,26 @@ dependencies = [
  "tempfile",
  "thiserror",
  "tokio",
+ "vai-api",
  "vai-daemon",
- "vai-proto",
+]
+
+[[package]]
+name = "vai-api"
+version = "0.3.0"
+dependencies = [
+ "etcetera",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "tokio",
 ]
 
 [[package]]
 name = "vai-daemon"
 version = "0.3.0"
 dependencies = [
- "etcetera",
  "nix",
  "num_cpus",
  "serde",
@@ -1083,17 +1094,8 @@ dependencies = [
  "tempfile",
  "thiserror",
  "tokio",
- "vai-proto",
+ "vai-api",
  "wait4",
-]
-
-[[package]]
-name = "vai-proto"
-version = "0.3.0"
-dependencies = [
- "serde",
- "serde_json",
- "thiserror",
 ]
 
 [[package]]

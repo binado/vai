@@ -1,6 +1,6 @@
 use std::num::NonZeroU32;
 
-use vai_proto::JobId;
+use vai_api::JobId;
 
 use crate::State;
 

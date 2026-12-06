@@ -1,8 +1,8 @@
 use std::path::{Path, PathBuf};
 
+use crate::JobId;
 use etcetera::{BaseStrategy, choose_base_strategy};
 use thiserror::Error;
-use vai_proto::JobId;
 
 /// Where the daemon keeps its files: `$XDG_STATE_HOME/vai`, or
 /// `~/.local/state/vai`.

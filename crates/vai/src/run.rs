@@ -6,14 +6,10 @@ use std::io::{self, Write};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use vai_daemon::Paths;
-use vai_proto::{
-    ArrayName, Cancel, Exit as JobExit, JobRecord, JobState, Request, Response, Target, Wait,
-};
+use vai_api::{Argvs, ArrayName, Exit as JobExit, JobRecord, JobState, Target};
 
 use crate::cli::RunArgs;
-use crate::client::Client;
-use crate::commands::{queue_array, shown};
+use crate::commands::{client, options, shown};
 use crate::error::Error;
 use crate::input;
 use crate::style;
@@ -43,42 +39,38 @@ static SIGNALS: AtomicUsize = AtomicUsize::new(0);
 /// finish the cancelling.
 ///
 /// Exits with the status of the first failed command in input order.
-pub fn run(args: &RunArgs) -> Result<Exit, Error> {
+pub async fn run(args: &RunArgs) -> Result<Exit, Error> {
     let argvs = input::parse(&input::read(args.input())?)?;
     if argvs.is_empty() {
         return Ok(Exit::Success);
     }
-    let paths = Paths::from_env()?;
+    let client = client()?;
     let name = array_name();
     install_signal_handler();
-    let (mut client, _) = queue_array(&args.settings, &name, argvs)?;
+    client
+        .submit_array(name.clone(), Argvs::new(argvs)?, options(&args.settings))
+        .await?;
     let target = Target::Array(name);
 
     let mut cancelled = false;
     let jobs = loop {
         if SIGNALS.load(Ordering::SeqCst) > 0 && !cancelled {
             cancelled = true;
-            cancel(&mut client, &target)?;
+            client.cancel(vec![target.clone()]).await?;
         }
-        let wait = Request::Wait(Wait {
-            targets: vec![target.clone()],
-            timeout_ms: Some(millis(POLL)),
-        });
-        match client.request(&wait) {
-            Ok(Response::Waited { jobs, timed_out }) if !timed_out => break jobs,
-            Ok(Response::Waited { .. }) => {}
-            Ok(other) => return Err(Error::Protocol(format!("{other:?}"))),
-            // A daemon that dies while we wait is restarted, and the wait resumes.
-            Err(Error::DaemonGone) => client = Client::connect_or_start(&paths)?,
-            Err(error) => return Err(error),
+        let waited = client.wait(vec![target.clone()], Some(POLL)).await?;
+        if !waited.timed_out {
+            break waited.jobs;
         }
     };
 
     let mut jobs = jobs;
     jobs.sort_by_key(|job| job.index());
     for job in &jobs {
-        copy(&paths.stdout(job.id()), &mut io::stdout().lock()).map_err(Error::WriteStdout)?;
-        copy(&paths.stderr(job.id()), &mut io::stderr().lock()).map_err(Error::WriteStdout)?;
+        copy(&client.paths().stdout(job.id()), &mut io::stdout().lock())
+            .map_err(Error::WriteStdout)?;
+        copy(&client.paths().stderr(job.id()), &mut io::stderr().lock())
+            .map_err(Error::WriteStdout)?;
     }
     if cancelled {
         return Ok(Exit::Code(INTERRUPTED));
@@ -110,20 +102,6 @@ fn array_name() -> ArrayName {
     format!("run-{}-{millis}", std::process::id())
         .parse()
         .expect("letters, digits and `-`, not only digits")
-}
-
-fn millis(duration: Duration) -> u64 {
-    u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
-}
-
-fn cancel(client: &mut Client, target: &Target) -> Result<(), Error> {
-    let request = Request::Cancel(Cancel {
-        targets: vec![target.clone()],
-    });
-    match client.request(&request)? {
-        Response::Cancelled { .. } => Ok(()),
-        other => Err(Error::Protocol(format!("{other:?}"))),
-    }
 }
 
 /// The exit status a failed job gives vai: its own, `128 + signal` when it was

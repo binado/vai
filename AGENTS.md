@@ -14,7 +14,8 @@ Three crates under `crates/`, each with its own `AGENTS.md`:
 ```text
 vai (bin) ──▶ vai-daemon  State + schedule() + Store + serve() over a Unix socket (tokio)
     │              │
-    └────▶ vai-proto ◀─┘ ids, states, targets, records, handshake, requests, responses (serde)
+    └────▶ vai-api ◀─┘ ids, states, targets, records, requests, responses (serde),
+                        and with `client` (default) the async `Client` and `Paths` (tokio)
 ```
 
 `DESIGN.md` (local, not tracked) describes the per-user daemon that runs jobs
@@ -24,9 +25,12 @@ Arrays, provenance and GPUs are not.
 The binary, through `vai-daemon`, is Unix only.
 
 The binary parses the input into `Vec<Argv>` and `vai run` is a thin client of the
-daemon: it submits them as an array, waits and prints. `vai-proto` is free of tokio,
-I/O and the CLI crates, so every client can use it. Check with
-`cargo tree -p vai-proto`. Both share `version.workspace` and release together.
+daemon: it submits them as an array, waits and prints. Every frontend (the CLI,
+`vai mcp`, other crates such as `binado/ensaio`) talks to the daemon through
+`vai_api::Client`, which owns connecting, starting the daemon and provenance capture;
+the binary only parses arguments and formats output. Without its default `client`
+feature `vai-api` is free of tokio and I/O, which `cargo tree -p vai-api
+--no-default-features` shows. All crates share `version.workspace` and release together.
 
 ## Conventions
 

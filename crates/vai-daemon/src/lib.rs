@@ -8,7 +8,6 @@
 #![forbid(unsafe_code)]
 
 mod environment;
-mod paths;
 mod process;
 mod schedule;
 mod server;
@@ -16,7 +15,6 @@ mod state;
 mod store;
 
 pub use environment::job_env;
-pub use paths::{Paths, PathsError};
 pub use schedule::{Start, schedule};
 pub use server::{Config, DaemonError, run, serve, signal_stop};
 pub use state::{Cancellation, End, Job, State, StateError};

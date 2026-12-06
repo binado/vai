@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use serde_json::json;
+use vai_api::{Argv, ArrayName, Exit, JobId, JobRecord, JobState, Process, Submit, Target};
 use vai_daemon::{Cancellation, End, State, StateError, schedule};
-use vai_proto::{Argv, ArrayName, Exit, JobId, JobRecord, JobState, Process, Submit, Target};
 
 fn cpus(n: u32) -> NonZeroU32 {
     NonZeroU32::new(n).unwrap()

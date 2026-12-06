@@ -1,15 +1,14 @@
 //! `vai mcp`: a Model Context Protocol server on standard input and output,
 //! built on the official `rmcp` SDK.
 //!
-//! Each tool is a request to the daemon, tagged with the session this process
-//! created. The daemon client is blocking, so every call runs on a blocking
-//! thread.
+//! Each tool is a request to the daemon through `vai_api::Client`, tagged
+//! with the session this process created.
 
 use std::path::PathBuf;
 use std::process;
 use std::str::FromStr;
 use std::sync::Arc;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{CallToolResult, ContentBlock};
@@ -17,16 +16,12 @@ use rmcp::transport::stdio;
 use rmcp::{ErrorData, ServerHandler, ServiceExt, schemars, tool, tool_handler, tool_router};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use vai_daemon::Paths;
-use vai_proto::{
-    Argv, Cancel, JobRecord, LogRange, LogStream, Logs, Request, Response, Show, Status, Submit,
-    Target, Threads, Wait,
+use vai_api::{
+    Argv, Client, JobRecord, LogRange, LogStream, Logs, Status, SubmitOptions, Target, Threads,
 };
 
-use crate::client::Client;
-use crate::commands::{environment, millis, shown};
+use crate::commands::{client, shown};
 use crate::error::Error;
-use crate::provenance;
 use crate::run::Exit;
 
 /// The longest a `wait` blocks, whatever the caller asks for.
@@ -41,8 +36,8 @@ enum Failure {
     Tool(String),
 }
 
-impl From<Error> for Failure {
-    fn from(error: Error) -> Self {
+impl From<vai_api::Error> for Failure {
+    fn from(error: vai_api::Error) -> Self {
         Self::Tool(error.to_string())
     }
 }
@@ -109,21 +104,14 @@ struct CancelArgs {
 }
 
 /// Serves MCP on standard input until it closes.
-pub fn serve() -> Result<Exit, Error> {
-    let paths = Paths::from_env()?;
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .map_err(Error::Socket)?;
-    runtime.block_on(async {
-        let service = Vai::new(paths).serve(stdio()).await.map_err(protocol)?;
-        service.waiting().await.map_err(protocol)?;
-        Ok(Exit::Success)
-    })
+pub async fn serve() -> Result<Exit, Error> {
+    let service = Vai::new(client()?).serve(stdio()).await.map_err(protocol)?;
+    service.waiting().await.map_err(protocol)?;
+    Ok(Exit::Success)
 }
 
 fn protocol(error: impl std::fmt::Display) -> Error {
-    Error::Protocol(error.to_string())
+    Error::Mcp(error.to_string())
 }
 
 /// A label unique to this process: when and by whom it was started.
@@ -140,24 +128,17 @@ struct Vai {
 }
 
 impl Vai {
-    fn new(paths: Paths) -> Self {
+    fn new(client: Client) -> Self {
         Self {
             daemon: Arc::new(Daemon {
-                paths,
+                client,
                 session: new_session(),
             }),
         }
     }
 
-    /// Runs `call` against the daemon on a blocking thread.
-    async fn run(
-        &self,
-        call: impl FnOnce(&Daemon) -> Result<Value, Failure> + Send + 'static,
-    ) -> Result<CallToolResult, ErrorData> {
-        let daemon = Arc::clone(&self.daemon);
-        let result = tokio::task::spawn_blocking(move || call(&daemon))
-            .await
-            .map_err(|error| ErrorData::internal_error(error.to_string(), None))?;
+    /// Turns what a tool produced into its result.
+    fn done(result: Result<Value, Failure>) -> Result<CallToolResult, ErrorData> {
         match result {
             Ok(value) => Ok(CallToolResult::success(vec![ContentBlock::text(
                 value.to_string(),
@@ -179,7 +160,7 @@ impl Vai {
         &self,
         Parameters(args): Parameters<SubmitArgs>,
     ) -> Result<CallToolResult, ErrorData> {
-        self.run(move |daemon| daemon.submit(args)).await
+        Self::done(self.daemon.submit(args).await)
     }
 
     #[tool(
@@ -189,7 +170,7 @@ impl Vai {
         &self,
         Parameters(args): Parameters<StatusArgs>,
     ) -> Result<CallToolResult, ErrorData> {
-        self.run(move |daemon| daemon.status(args)).await
+        Self::done(self.daemon.status(args).await)
     }
 
     #[tool(description = "The full record of one job.")]
@@ -197,7 +178,7 @@ impl Vai {
         &self,
         Parameters(args): Parameters<ShowArgs>,
     ) -> Result<CallToolResult, ErrorData> {
-        self.run(move |daemon| daemon.show(args)).await
+        Self::done(self.daemon.show(args).await)
     }
 
     #[tool(
@@ -207,7 +188,7 @@ impl Vai {
         &self,
         Parameters(args): Parameters<LogsArgs>,
     ) -> Result<CallToolResult, ErrorData> {
-        self.run(move |daemon| daemon.logs(args)).await
+        Self::done(self.daemon.logs(args).await)
     }
 
     #[tool(
@@ -217,7 +198,7 @@ impl Vai {
         &self,
         Parameters(args): Parameters<WaitArgs>,
     ) -> Result<CallToolResult, ErrorData> {
-        self.run(move |daemon| daemon.wait(args)).await
+        Self::done(self.daemon.wait(args).await)
     }
 
     #[tool(description = "Cancel jobs. A running job gets SIGTERM, then SIGKILL after 5 seconds.")]
@@ -225,7 +206,7 @@ impl Vai {
         &self,
         Parameters(args): Parameters<CancelArgs>,
     ) -> Result<CallToolResult, ErrorData> {
-        self.run(move |daemon| daemon.cancel(args)).await
+        Self::done(self.daemon.cancel(args).await)
     }
 }
 
@@ -234,68 +215,48 @@ impl ServerHandler for Vai {}
 
 /// The daemon and the session this process submits under.
 struct Daemon {
-    paths: Paths,
+    client: Client,
     session: String,
 }
 
 impl Daemon {
-    fn request(&self, request: &Request) -> Result<Response, Failure> {
-        Ok(Client::connect_or_start(&self.paths)?.request(request)?)
-    }
-
-    fn submit(&self, args: SubmitArgs) -> Result<Value, Failure> {
+    async fn submit(&self, args: SubmitArgs) -> Result<Value, Failure> {
         let argv = Argv::new(args.argv).map_err(|error| Failure::Params(error.to_string()))?;
-        let here = std::env::current_dir().map_err(Error::CurrentDir)?;
-        // The daemon resolves nothing: a relative directory is this process's.
-        let cwd = match args.cwd {
-            Some(cwd) => here.join(cwd),
-            None => here,
-        };
-        let env = environment();
-        let mut submit = Submit {
-            provenance: Some(provenance::capture(&cwd, &env)),
-            env,
-            session: Some(self.session.clone()),
-            label: args.label,
-            ..Submit::new(argv, cwd)
-        };
+        let mut options = SubmitOptions::new().session(&self.session);
+        if let Some(cwd) = args.cwd {
+            options = options.cwd(cwd);
+        }
+        if let Some(label) = args.label {
+            options = options.label(label);
+        }
         if let Some(cpus) = args.cpus {
             let cpus = std::num::NonZeroU32::new(cpus)
                 .ok_or_else(|| Failure::Params("`cpus` must be at least 1".to_owned()))?;
-            submit.cpus = cpus;
+            options = options.cpus(cpus);
         }
         if let Some(threads) = args.threads {
             let threads =
                 Threads::from_str(&threads).map_err(|error| Failure::Params(error.to_string()))?;
-            submit.threads = threads;
+            options = options.threads(threads);
         }
-        match self.request(&Request::Submit(submit))? {
-            Response::Submitted { id } => Ok(json!({ "id": id })),
-            other => Err(unexpected(&other)),
-        }
+        let id = self.client.submit(argv, options).await?;
+        Ok(json!({ "id": id }))
     }
 
-    fn status(&self, args: StatusArgs) -> Result<Value, Failure> {
+    async fn status(&self, args: StatusArgs) -> Result<Value, Failure> {
         let status = Status {
             target: args.target.map(|target| target_of(&target)).transpose()?,
             session: (!args.all).then(|| self.session.clone()),
         };
-        match self.request(&Request::Status(status))? {
-            Response::Jobs { jobs } => Ok(summaries(&jobs)),
-            other => Err(unexpected(&other)),
-        }
+        Ok(summaries(&self.client.ps(status).await?))
     }
 
-    fn show(&self, args: ShowArgs) -> Result<Value, Failure> {
-        match self.request(&Request::Show(Show {
-            target: target_of(&args.target)?,
-        }))? {
-            Response::Job { job } => Ok(serde_json::to_value(job).expect("records serialize")),
-            other => Err(unexpected(&other)),
-        }
+    async fn show(&self, args: ShowArgs) -> Result<Value, Failure> {
+        let job = self.client.show(target_of(&args.target)?).await?;
+        Ok(serde_json::to_value(job).expect("records serialize"))
     }
 
-    fn logs(&self, args: LogsArgs) -> Result<Value, Failure> {
+    async fn logs(&self, args: LogsArgs) -> Result<Value, Failure> {
         let range = match (args.offset, args.tail) {
             (Some(_), Some(_)) => {
                 return Err(Failure::Params(
@@ -315,48 +276,22 @@ impl Daemon {
             stream,
             range,
         };
-        match self.request(&Request::Logs(logs))? {
-            Response::Logs { text, next_offset } => {
-                Ok(json!({ "text": text, "next_offset": next_offset }))
-            }
-            other => Err(unexpected(&other)),
-        }
+        let chunk = self.client.logs(logs).await?;
+        Ok(json!({ "text": chunk.text, "next_offset": chunk.next_offset }))
     }
 
-    /// Waits at most `timeout_secs` (capped), starting the daemon again if it
-    /// dies meanwhile.
-    fn wait(&self, args: WaitArgs) -> Result<Value, Failure> {
+    /// Waits at most `timeout_secs` (capped).
+    async fn wait(&self, args: WaitArgs) -> Result<Value, Failure> {
         let targets = targets_of(&args.targets)?;
         let timeout = Duration::from_secs(args.timeout_secs.min(MAX_WAIT_SECS));
-        let deadline = Instant::now() + timeout;
-        let (jobs, timed_out) = loop {
-            let wait = Wait {
-                targets: targets.clone(),
-                timeout_ms: Some(millis(deadline.saturating_duration_since(Instant::now()))),
-            };
-            let mut client = Client::connect_or_start(&self.paths)?;
-            match client.request(&Request::Wait(wait)) {
-                Ok(Response::Waited { jobs, timed_out }) => break (jobs, timed_out),
-                Ok(other) => return Err(unexpected(&other)),
-                Err(Error::DaemonGone) => continue,
-                Err(error) => return Err(error.into()),
-            }
-        };
-        Ok(json!({ "jobs": summaries(&jobs), "timed_out": timed_out }))
+        let waited = self.client.wait(targets, Some(timeout)).await?;
+        Ok(json!({ "jobs": summaries(&waited.jobs), "timed_out": waited.timed_out }))
     }
 
-    fn cancel(&self, args: CancelArgs) -> Result<Value, Failure> {
-        match self.request(&Request::Cancel(Cancel {
-            targets: targets_of(&args.targets)?,
-        }))? {
-            Response::Cancelled { ids } => Ok(json!({ "cancelled": ids })),
-            other => Err(unexpected(&other)),
-        }
+    async fn cancel(&self, args: CancelArgs) -> Result<Value, Failure> {
+        let ids = self.client.cancel(targets_of(&args.targets)?).await?;
+        Ok(json!({ "cancelled": ids }))
     }
-}
-
-fn unexpected(response: &Response) -> Failure {
-    Error::Protocol(format!("{response:?}")).into()
 }
 
 /// Jobs as `{id, state, command, …}`, without the fields only `show` needs.

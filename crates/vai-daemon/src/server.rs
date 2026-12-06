@@ -17,7 +17,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{Notify, watch};
 use tokio::task::JoinHandle;
-use vai_proto::{
+use vai_api::{
     Cancel, Clean, Handshake, JobId, JobRecord, JobState, LogRange, LogStream, Logs, Process,
     Request, RequestError, Response, Resubmit, Show, Shutdown, Status, Submit, SubmitArray, Target,
     Wait,
@@ -26,7 +26,9 @@ use vai_proto::{
 use crate::environment::job_env;
 use crate::process::{self, GRACE};
 use crate::state::Cancellation;
-use crate::{End, Paths, State, StateError, Store, StoreError, schedule};
+use vai_api::Paths;
+
+use crate::{End, State, StateError, Store, StoreError, schedule};
 
 /// How the daemon runs.
 #[derive(Clone, Debug)]
@@ -438,8 +440,8 @@ impl Shared {
         &mut self,
         id: JobId,
         end: End,
-        exit: Option<vai_proto::Exit>,
-        rusage: Option<vai_proto::Rusage>,
+        exit: Option<vai_api::Exit>,
+        rusage: Option<vai_api::Rusage>,
     ) {
         let end = if self.cancelling.remove(&id) {
             End::Cancelled

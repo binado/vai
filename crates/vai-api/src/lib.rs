@@ -3,14 +3,21 @@
 //! responses sent over the socket as JSON Lines, and the job record kept in
 //! `meta.json`.
 //!
-//! It does no I/O and has no async runtime, so every client can use it.
+//! With the default `client` feature it also holds the async [`Client`] of the
+//! daemon, which every frontend (the `vai` CLI, its MCP server, other
+//! crates) goes through. Without it the crate does no I/O and has no async
+//! runtime.
 #![warn(missing_docs)]
 #![forbid(unsafe_code)]
 
 mod argv;
+#[cfg(feature = "client")]
+mod client;
 mod error;
 mod handshake;
 mod job;
+#[cfg(feature = "client")]
+mod paths;
 mod provenance;
 mod record;
 mod request;
@@ -19,9 +26,13 @@ mod target;
 mod threads;
 
 pub use argv::{Argv, Argvs};
+#[cfg(feature = "client")]
+pub use client::{Chunk, Client, Error, Follow, SubmitOptions, Waited};
 pub use error::ParseError;
 pub use handshake::{Handshake, PROTOCOL_VERSION, VersionMismatch};
 pub use job::{JobId, JobState};
+#[cfg(feature = "client")]
+pub use paths::{Paths, PathsError};
 pub use provenance::{GitRecord, Provenance};
 pub use record::{Exit, JobRecord, Process, Rusage, TransitionError};
 pub use request::{

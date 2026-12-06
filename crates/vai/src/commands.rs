@@ -1,62 +1,57 @@
 //! The subcommands that talk to the daemon.
 
-use std::collections::BTreeMap;
-use std::fs::File;
-use std::io::{self, Read, Seek, SeekFrom, Write};
-use std::thread;
-use std::time::{Duration, Instant};
+use std::io::{self, Write};
+use std::time::Duration;
 
 use serde_json::json;
-use vai_daemon::{Config, DaemonError, Paths, serve, signal_stop};
-use vai_proto::{
-    Argv, Argvs, ArrayName, Cancel, Clean, JobId, JobRecord, JobState, LogRange, LogStream, Logs,
-    Request, Response, Resubmit, Show, Shutdown, Status, Submit, SubmitArray, Target, Wait,
+use vai_api::{
+    Argv, Argvs, ArrayName, Client, JobId, JobRecord, JobState, LogRange, LogStream, Logs, Paths,
+    Status, SubmitOptions,
 };
+use vai_daemon::{Config, DaemonError, serve, signal_stop};
 
 use crate::cli::{Input, jobs};
-use crate::client::{self, Client};
 use crate::error::Error;
 use crate::input;
-use crate::provenance;
 use crate::run::Exit;
 use crate::shell;
 use crate::style;
 
-/// How often `logs --follow` looks for new output.
-const FOLLOW_EVERY: Duration = Duration::from_millis(200);
-
 /// How long `daemon stop` waits for the daemon to go.
 const STOP_TIMEOUT: Duration = Duration::from_secs(30);
 
-fn paths() -> Result<Paths, Error> {
-    Ok(Paths::from_env()?)
+/// The client of the daemon of this user, which starts it with this binary.
+pub(crate) fn client() -> Result<Client, Error> {
+    let program = std::env::current_exe().map_err(vai_api::Error::StartDaemon)?;
+    Ok(Client::from_env()?.with_program(program))
 }
 
-fn unexpected(response: &Response) -> Error {
-    Error::Protocol(format!("{response:?}"))
+/// What the commands that queue jobs submit them with. Variables of the
+/// environment that are not UTF-8 cannot cross the socket and are left out,
+/// with a warning.
+pub(crate) fn options(settings: &jobs::Settings) -> SubmitOptions {
+    warn_about_environment();
+    let mut options = SubmitOptions::new()
+        .cpus(settings.cpus)
+        .threads(settings.threads);
+    if let Some(label) = &settings.label {
+        options = options.label(label);
+    }
+    if let Some(session) = &settings.session {
+        options = options.session(session);
+    }
+    options
 }
 
-/// The caller's environment, as the job will see it. Variables that are not
-/// UTF-8 cannot cross the socket and are left out, with a warning.
-pub(crate) fn environment() -> BTreeMap<String, String> {
-    let mut env = BTreeMap::new();
+fn warn_about_environment() {
     for (name, value) in std::env::vars_os() {
-        match (name.into_string(), value.into_string()) {
-            (Ok(name), Ok(value)) => {
-                env.insert(name, value);
-            }
-            (name, _) => style::warning(format!(
+        if name.to_str().is_none() || value.to_str().is_none() {
+            style::warning(format!(
                 "leaving out `{}`, which is not UTF-8",
-                name.unwrap_or_else(|name| name.to_string_lossy().into_owned())
-            )),
+                name.to_string_lossy()
+            ));
         }
     }
-    env
-}
-
-/// A duration in the milliseconds the protocol counts in, rounded down.
-pub(crate) fn millis(duration: Duration) -> u64 {
-    u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
 }
 
 /// The command as shell syntax, for listings.
@@ -64,34 +59,25 @@ pub(crate) fn shown(argv: &Argv) -> String {
     shell::quote(argv.words()).unwrap_or_else(|_| format!("{:?}", argv.words()))
 }
 
-pub fn submit(args: &jobs::Submit) -> Result<Exit, Error> {
+pub async fn submit(args: &jobs::Submit) -> Result<Exit, Error> {
     if let Some(name) = &args.array {
-        return submit_array(args, name);
+        return submit_array(args, name).await;
     }
     let argv = Argv::new(args.argv.clone())?;
-    let cwd = std::env::current_dir().map_err(Error::CurrentDir)?;
-    let env = environment();
-    let submit = Submit {
-        provenance: Some(provenance::capture(&cwd, &env)),
-        env,
-        cpus: args.settings.cpus,
-        threads: args.settings.threads,
-        label: args.settings.label.clone(),
-        session: args.settings.session.clone(),
-        ..Submit::new(argv, cwd)
-    };
-    let mut client = Client::connect_or_start(&paths()?)?;
-    match client.request(&Request::Submit(submit))? {
-        Response::Submitted { id } if args.json => println!("{}", json!({ "id": id })),
-        Response::Submitted { id } => println!("{id}"),
-        other => return Err(unexpected(&other)),
+    let id = client()?.submit(argv, options(&args.settings)).await?;
+    if args.json {
+        println!("{}", json!({ "id": id }));
+    } else {
+        println!("{id}");
     }
     Ok(Exit::Success)
 }
 
-fn submit_array(args: &jobs::Submit, name: &ArrayName) -> Result<Exit, Error> {
-    let argvs = input::parse(&input::read(Input::Stdin)?)?;
-    let (_, ids) = queue_array(&args.settings, name, argvs)?;
+async fn submit_array(args: &jobs::Submit, name: &ArrayName) -> Result<Exit, Error> {
+    let argvs = Argvs::new(input::parse(&input::read(Input::Stdin)?)?)?;
+    let ids = client()?
+        .submit_array(name.clone(), argvs, options(&args.settings))
+        .await?;
     if args.json {
         println!("{}", json!({ "array": name, "ids": ids }));
     } else {
@@ -100,43 +86,12 @@ fn submit_array(args: &jobs::Submit, name: &ArrayName) -> Result<Exit, Error> {
     Ok(Exit::Success)
 }
 
-/// Queues `argvs` as the array `name` with what the caller has now, and
-/// returns the connection with the ids in index order.
-pub(crate) fn queue_array(
-    settings: &jobs::Settings,
-    name: &ArrayName,
-    argvs: Vec<Argv>,
-) -> Result<(Client, Vec<JobId>), Error> {
-    let cwd = std::env::current_dir().map_err(Error::CurrentDir)?;
-    let env = environment();
-    let array = SubmitArray {
-        name: name.clone(),
-        argvs: Argvs::new(argvs)?,
-        provenance: Some(provenance::capture(&cwd, &env)),
-        cwd,
-        env,
-        cpus: settings.cpus,
-        threads: settings.threads,
-        label: settings.label.clone(),
-        session: settings.session.clone(),
-    };
-    let mut client = Client::connect_or_start(&paths()?)?;
-    match client.request(&Request::SubmitArray(array))? {
-        Response::ArraySubmitted { ids, .. } => Ok((client, ids)),
-        other => Err(unexpected(&other)),
-    }
-}
-
-pub fn ps(args: &jobs::Ps) -> Result<Exit, Error> {
+pub async fn ps(args: &jobs::Ps) -> Result<Exit, Error> {
     let status = Status {
         target: args.target.clone(),
         session: args.session.clone().filter(|_| !args.all),
     };
-    let mut client = Client::connect_or_start(&paths()?)?;
-    let jobs = match client.request(&Request::Status(status))? {
-        Response::Jobs { jobs } => jobs,
-        other => return Err(unexpected(&other)),
-    };
+    let jobs = client()?.ps(status).await?;
     if args.json {
         println!(
             "{}",
@@ -205,9 +160,8 @@ fn print_table(jobs: &[JobRecord]) -> Result<(), Error> {
     Ok(())
 }
 
-pub fn show(args: &jobs::Show) -> Result<Exit, Error> {
-    let mut client = Client::connect_or_start(&paths()?)?;
-    let job = show_job(&mut client, &args.target)?;
+pub async fn show(args: &jobs::Show) -> Result<Exit, Error> {
+    let job = client()?.show(args.target.clone()).await?;
     println!(
         "{}",
         serde_json::to_string_pretty(&job).expect("records serialize")
@@ -215,93 +169,30 @@ pub fn show(args: &jobs::Show) -> Result<Exit, Error> {
     Ok(Exit::Success)
 }
 
-fn show_job(client: &mut Client, target: &Target) -> Result<JobRecord, Error> {
-    match client.request(&Request::Show(Show {
-        target: target.clone(),
-    }))? {
-        Response::Job { job } => Ok(*job),
-        other => Err(unexpected(&other)),
-    }
-}
-
-pub fn logs(args: &jobs::Logs) -> Result<Exit, Error> {
-    let paths = paths()?;
-    let mut client = Client::connect_or_start(&paths)?;
-    let stream = if args.stderr {
-        LogStream::Stderr
-    } else {
-        LogStream::Stdout
-    };
+pub async fn logs(args: &jobs::Logs) -> Result<Exit, Error> {
+    let client = client()?;
     let range = match args.tail {
         Some(lines) => LogRange::Tail(lines as u64),
         None => LogRange::Offset(0),
     };
-    let request = Logs {
+    let logs = Logs {
         target: args.target.clone(),
-        stream,
+        stream: if args.stderr {
+            LogStream::Stderr
+        } else {
+            LogStream::Stdout
+        },
         range,
     };
-    let mut offset = match client.request(&Request::Logs(request))? {
-        Response::Logs { text, next_offset } => {
-            write_stdout(text.as_bytes())?;
-            next_offset
-        }
-        other => return Err(unexpected(&other)),
-    };
     if !args.follow {
+        write_stdout(client.logs(logs).await?.text.as_bytes())?;
         return Ok(Exit::Success);
     }
-    let job = show_job(&mut client, &args.target)?;
-    let path = match stream {
-        LogStream::Stdout => paths.stdout(job.id()),
-        LogStream::Stderr => paths.stderr(job.id()),
-    };
-    loop {
-        let state = match show_job(&mut client, &args.target) {
-            Ok(job) => job.state(),
-            // The daemon died: start another one and keep following.
-            Err(Error::DaemonGone) => {
-                client = Client::connect_or_start(&paths)?;
-                continue;
-            }
-            Err(error) => return Err(error),
-        };
-        match copy_from(&path, offset)? {
-            Some(next) => offset = next,
-            // A job that never started has no log. Otherwise the log is gone
-            // because the job was cleaned, which `show_job` reports.
-            None if ended(state) => {
-                show_job(&mut client, &args.target)?;
-            }
-            None => {}
-        }
-        if ended(state) {
-            return Ok(Exit::Success);
-        }
-        thread::sleep(FOLLOW_EVERY);
+    let mut follow = client.follow(logs).await?;
+    while let Some(bytes) = follow.next().await? {
+        write_stdout(&bytes)?;
     }
-}
-
-/// Whether a job's output can no longer grow.
-fn ended(state: JobState) -> bool {
-    state.is_final() || state == JobState::Stale
-}
-
-/// Prints the log at `path` from `offset` on, and returns the offset after it,
-/// or `None` when there is no such file.
-fn copy_from(path: &std::path::Path, offset: u64) -> Result<Option<u64>, Error> {
-    let mut file = match File::open(path) {
-        Ok(file) => file,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(read_error(path, error)),
-    };
-    file.seek(SeekFrom::Start(offset))
-        .map_err(|error| read_error(path, error))?;
-    let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes)
-        .map_err(|error| read_error(path, error))?;
-    write_stdout(&bytes)?;
-    Ok(Some(offset + bytes.len() as u64))
+    Ok(Exit::Success)
 }
 
 /// Writes `bytes` to standard output, reporting a reader that went away.
@@ -312,31 +203,9 @@ fn write_stdout(bytes: &[u8]) -> Result<(), Error> {
         .map_err(Error::WriteStdout)
 }
 
-fn read_error(path: &std::path::Path, source: io::Error) -> Error {
-    Error::ReadFile {
-        path: path.to_owned(),
-        source,
-    }
-}
-
-pub fn wait(args: &jobs::Wait) -> Result<Exit, Error> {
-    let paths = paths()?;
-    let deadline = args.timeout.map(|timeout| Instant::now() + timeout);
-    let (jobs, timed_out) = loop {
-        let wait = Wait {
-            targets: args.targets.clone(),
-            timeout_ms: deadline
-                .map(|deadline| millis(deadline.saturating_duration_since(Instant::now()))),
-        };
-        let mut client = Client::connect_or_start(&paths)?;
-        // A daemon that dies while we wait is restarted, and the wait resumes.
-        match client.request(&Request::Wait(wait)) {
-            Ok(Response::Waited { jobs, timed_out }) => break (jobs, timed_out),
-            Ok(other) => return Err(unexpected(&other)),
-            Err(Error::DaemonGone) => continue,
-            Err(error) => return Err(error),
-        }
-    };
+pub async fn wait(args: &jobs::Wait) -> Result<Exit, Error> {
+    let waited = client()?.wait(args.targets.clone(), args.timeout).await?;
+    let jobs = waited.jobs;
     if args.json {
         #[derive(serde::Serialize)]
         struct Waited<'a> {
@@ -345,7 +214,7 @@ pub fn wait(args: &jobs::Wait) -> Result<Exit, Error> {
         }
         let waited = Waited {
             jobs: &jobs,
-            timed_out,
+            timed_out: waited.timed_out,
         };
         println!(
             "{}",
@@ -364,46 +233,28 @@ pub fn wait(args: &jobs::Wait) -> Result<Exit, Error> {
     })
 }
 
-pub fn cancel(args: &jobs::Targets) -> Result<Exit, Error> {
-    let mut client = Client::connect_or_start(&paths()?)?;
-    match client.request(&Request::Cancel(Cancel {
-        targets: args.targets.clone(),
-    }))? {
-        Response::Cancelled { ids } => print_ids(&ids),
-        other => return Err(unexpected(&other)),
-    }
+pub async fn cancel(args: &jobs::Targets) -> Result<Exit, Error> {
+    print_ids(&client()?.cancel(args.targets.clone()).await?);
     Ok(Exit::Success)
 }
 
-pub fn clean(args: &jobs::Clean) -> Result<Exit, Error> {
-    let clean = Clean {
-        targets: args.targets.clone(),
-        older_than_ms: args.older_than.map(millis),
-    };
-    let mut client = Client::connect_or_start(&paths()?)?;
-    match client.request(&Request::Clean(clean))? {
-        Response::Cleaned { ids } => print_ids(&ids),
-        other => return Err(unexpected(&other)),
-    }
+pub async fn clean(args: &jobs::Clean) -> Result<Exit, Error> {
+    let ids = client()?
+        .clean(args.targets.clone(), args.older_than)
+        .await?;
+    print_ids(&ids);
     Ok(Exit::Success)
 }
 
-pub fn resubmit(args: &jobs::Resubmit) -> Result<Exit, Error> {
-    let env = environment();
-    let request = Resubmit {
-        targets: if args.stale {
-            Vec::new()
-        } else {
-            args.targets.clone()
-        },
-        all_stale: args.stale,
-        env,
+pub async fn resubmit(args: &jobs::Resubmit) -> Result<Exit, Error> {
+    warn_about_environment();
+    let client = client()?;
+    let ids = if args.stale {
+        client.resubmit_stale().await?
+    } else {
+        client.resubmit(args.targets.clone()).await?
     };
-    let mut client = Client::connect_or_start(&paths()?)?;
-    match client.request(&Request::Resubmit(request))? {
-        Response::Resubmitted { ids } => print_ids(&ids),
-        other => return Err(unexpected(&other)),
-    }
+    print_ids(&ids);
     Ok(Exit::Success)
 }
 
@@ -413,84 +264,60 @@ fn print_ids(ids: &[JobId]) {
     }
 }
 
-pub fn daemon(args: &jobs::Daemon) -> Result<Exit, Error> {
-    let paths = paths()?;
-    let cpus_argument = || {
-        args.cpus
-            .map(|cpus| vec!["--cpus".to_owned(), cpus.to_string()])
-            .unwrap_or_default()
+/// `vai daemon` without an action: the daemon itself, in this process.
+pub fn serve_daemon(args: &jobs::Daemon) -> Result<Exit, Error> {
+    let paths = match &args.state_dir {
+        Some(dir) => Paths::new(dir.clone()),
+        None => client()?.paths().clone(),
     };
-    match &args.action {
-        None => {
-            let cpus = args.cpus.unwrap_or_else(Config::physical_cpus);
-            let config = if args.detach {
-                Config::new(cpus).detached()
-            } else {
-                Config::new(cpus)
-            };
-            match serve(paths, config) {
-                // A client raced another one to start the daemon and lost.
-                Err(DaemonError::AlreadyRunning) if args.detach => Ok(Exit::Success),
-                result => result.map(|()| Exit::Success).map_err(Error::from),
-            }
-        }
-        Some(jobs::DaemonAction::Start) => {
-            if Client::connect(&paths)?.is_some() {
+    let cpus = args.cpus.unwrap_or_else(Config::physical_cpus);
+    let config = if args.detach {
+        Config::new(cpus).detached()
+    } else {
+        Config::new(cpus)
+    };
+    match serve(paths, config) {
+        // A client raced another one to start the daemon and lost.
+        Err(DaemonError::AlreadyRunning) if args.detach => Ok(Exit::Success),
+        result => result.map(|()| Exit::Success).map_err(Error::from),
+    }
+}
+
+/// `vai daemon <action>`.
+pub async fn daemon(action: &jobs::DaemonAction, args: &jobs::Daemon) -> Result<Exit, Error> {
+    let client = client()?;
+    match action {
+        jobs::DaemonAction::Start => {
+            if !client.start_daemon(args.cpus).await? {
                 eprintln!("the daemon is already running");
-                return Ok(Exit::Success);
             }
-            client::start(&paths, &cpus_argument())?;
-            Client::await_start(&paths)?;
-            Ok(Exit::Success)
         }
-        Some(jobs::DaemonAction::Stop { force }) => {
-            stop(&paths, *force)?;
-            Ok(Exit::Success)
+        jobs::DaemonAction::Stop { force } => {
+            if !client.stop_daemon(*force, STOP_TIMEOUT).await? {
+                eprintln!("the daemon is not running");
+            }
         }
-        Some(jobs::DaemonAction::Restart) => {
+        jobs::DaemonAction::Restart => {
             // A signal works whatever protocol the daemon speaks, and leaves
             // its jobs running for the next daemon to recover.
-            signal_stop(&paths, STOP_TIMEOUT)?;
-            client::start(&paths, &cpus_argument())?;
-            Client::await_start(&paths)?;
-            Ok(Exit::Success)
+            signal_stop(client.paths(), STOP_TIMEOUT)?;
+            client.start_daemon(args.cpus).await?;
         }
-        Some(jobs::DaemonAction::Status) => status(&paths),
+        jobs::DaemonAction::Status => return status(&client).await,
     }
+    Ok(Exit::Success)
 }
 
-fn stop(paths: &Paths, force: bool) -> Result<(), Error> {
-    let Some(mut client) = Client::connect(paths)? else {
-        eprintln!("the daemon is not running");
-        return Ok(());
-    };
-    match client.request(&Request::Shutdown(Shutdown { force }))? {
-        Response::ShuttingDown => {}
-        other => return Err(unexpected(&other)),
-    }
-    let deadline = Instant::now() + STOP_TIMEOUT;
-    while Client::connect(paths)?.is_some() {
-        if Instant::now() >= deadline {
-            return Err(Error::Protocol("the daemon did not stop".to_owned()));
-        }
-        thread::sleep(Duration::from_millis(20));
-    }
-    Ok(())
-}
-
-fn status(paths: &Paths) -> Result<Exit, Error> {
-    let Some(mut client) = Client::connect(paths)? else {
+async fn status(client: &Client) -> Result<Exit, Error> {
+    if !client.is_running().await? {
         println!("not running");
         return Ok(Exit::Code(1));
-    };
-    let jobs = match client.request(&Request::Status(Status::default()))? {
-        Response::Jobs { jobs } => jobs,
-        other => return Err(unexpected(&other)),
-    };
+    }
+    let jobs = client.ps(Status::default()).await?;
     let count = |state| jobs.iter().filter(|job| job.state() == state).count();
     println!(
         "running ({}): {} running, {} orphaned, {} queued, {} stale",
-        paths.socket().display(),
+        client.paths().socket().display(),
         count(JobState::Running),
         count(JobState::Orphaned),
         count(JobState::Queued),
