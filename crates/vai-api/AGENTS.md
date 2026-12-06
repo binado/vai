@@ -58,7 +58,11 @@ tokio, `serde_json` and `etcetera`. No CLI crates either way. `#![forbid(unsafe_
   that starts the daemon; `vai` on `PATH` by default). It holds no connection: every
   call opens its own, past the handshake, and starts `<program> daemon --detach
   --state-dir <root>` (stderr appended to `daemon.log`, retried with backoff for 5 s) when
-  none listens. So a client is `Clone`, methods take `&self`, and a call that outlives a
+  none listens (or, with `with_current_exe()`, re-launches the current executable with
+  the `DaemonMode` environment: `VAI_DAEMON_MODE`, `VAI_DAEMON_STATE_DIR`,
+  `VAI_DAEMON_CPUS`; the host calls `vai_daemon::run_if_daemon_mode()` first in `main`.
+  Jobs get only the environment they were submitted with, so the marker never reaches
+  them). So a client is `Clone`, methods take `&self`, and a call that outlives a
   daemon meets the next one: `wait` resends with the time left on `DaemonGone`. One
   method per request: `submit`, `submit_array`, `ps`, `show`, `wait`, `cancel`,
   `resubmit`, `resubmit_stale`, `clean`, `logs`, `follow`; and `is_running`,
