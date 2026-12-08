@@ -251,6 +251,26 @@ impl Client {
     /// [`Error::Refused`] when the job needs more CPUs than the budget, and
     /// the errors of any request.
     pub async fn submit(&self, argv: Argv, options: SubmitOptions) -> Result<JobId, Error> {
+        self.submit_job(argv, options, Request::Submit).await
+    }
+
+    /// Submits a single job that can start even when the CPU budget is full.
+    /// Its requested CPUs still count toward the daemon's reservations.
+    pub async fn submit_oversubscribed(
+        &self,
+        argv: Argv,
+        options: SubmitOptions,
+    ) -> Result<JobId, Error> {
+        self.submit_job(argv, options, Request::SubmitOversubscribed)
+            .await
+    }
+
+    async fn submit_job(
+        &self,
+        argv: Argv,
+        options: SubmitOptions,
+        request: fn(Submit) -> Request,
+    ) -> Result<JobId, Error> {
         let options = options.resolve().await?;
         let submit = Submit {
             argv,
@@ -262,7 +282,7 @@ impl Client {
             session: options.session,
             provenance: options.provenance,
         };
-        match self.call(Request::Submit(submit)).await? {
+        match self.call(request(submit)).await? {
             Response::Submitted { id } => Ok(id),
             other => Err(unexpected(&other)),
         }

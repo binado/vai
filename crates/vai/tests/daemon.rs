@@ -156,6 +156,25 @@ fn a_wait_that_times_out_says_so() {
 }
 
 #[test]
+fn oversubscribed_job_starts_and_counts_toward_the_budget() {
+    let home = Home::new();
+    let heavy = home.submit(&["--cpus", "4", "--", "sleep", "30"]);
+    let queued = home.submit(&["--cpus", "4", "--", "true"]);
+    let bypass = home.submit(&["-O", "--", "sleep", "30"]);
+    home.until("the bypass job to run", || {
+        home.state_of(bypass) == "running"
+    });
+    assert_eq!(home.state_of(heavy), "running");
+    assert_eq!(home.state_of(queued), "queued");
+
+    home.ok(&["cancel", &heavy.to_string()]);
+    assert_eq!(home.state_of(queued), "queued");
+    home.ok(&["cancel", &bypass.to_string()]);
+    home.ok(&["wait", &queued.to_string(), "--timeout", "5s"]);
+    assert_eq!(home.state_of(queued), "succeeded");
+}
+
+#[test]
 fn cancel_stops_a_running_job_and_a_queued_one() {
     let home = Home::new();
     home.submit(&["--cpus", "4", "--", "sleep", "30"]);

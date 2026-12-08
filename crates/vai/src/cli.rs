@@ -116,6 +116,10 @@ pub mod jobs {
         #[command(flatten)]
         pub settings: Settings,
 
+        /// Start the job even when the shared CPU budget is full.
+        #[arg(short = 'O', long, conflicts_with = "array")]
+        pub oversubscribe: bool,
+
         /// Print `{"id": N}` instead of the id.
         #[arg(long)]
         pub json: bool,

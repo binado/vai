@@ -64,7 +64,13 @@ pub async fn submit(args: &jobs::Submit) -> Result<Exit, Error> {
         return submit_array(args, name).await;
     }
     let argv = Argv::new(args.argv.clone())?;
-    let id = client()?.submit(argv, options(&args.settings)).await?;
+    let client = client()?;
+    let options = options(&args.settings);
+    let id = if args.oversubscribe {
+        client.submit_oversubscribed(argv, options).await?
+    } else {
+        client.submit(argv, options).await?
+    };
     if args.json {
         println!("{}", json!({ "id": id }));
     } else {

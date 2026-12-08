@@ -21,8 +21,8 @@ and `wait4` (reaping a job's leader with its rusage; `nix` does not expose `wait
   name is taken while any of its jobs exists); `State` keeps per array only its jobs by index, for `resolve` and name uniqueness, and `restore` rebuilds
   arrays from the `array` and `index` of the records. `finished(older_than_ms, now)` lists the final
   jobs (by end time) and `forget` drops final ones, and an array left without jobs,
-  refusing the whole set when one is not final (`StateError::NotFinal`). Only `restore` can leave the reserved
-  CPUs above a shrunk capacity; `start` asserts that scheduling never does.
+  refusing the whole set when one is not final (`StateError::NotFinal`). Oversubscribed and restored jobs can hold more CPUs than the capacity.
+  `start` checks that ordinary jobs fit in the remaining budget.
 - **`schedule`** — `schedule(&mut State) -> Vec<Start>`: FIFO with backfill over the
   queued jobs. It decides with a local free-CPU count, then calls the crate-private
   `State::start` for each job it picked.
