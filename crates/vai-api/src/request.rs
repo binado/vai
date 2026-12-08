@@ -13,6 +13,8 @@ use crate::{Argv, Argvs, ArrayName, Provenance, Target, Threads};
 pub enum Request {
     /// Queue a job.
     Submit(Submit),
+    /// Start a single job even when the CPU budget is full.
+    SubmitOversubscribed(Submit),
     /// Queue an array: several jobs under one name.
     SubmitArray(SubmitArray),
     /// List jobs.

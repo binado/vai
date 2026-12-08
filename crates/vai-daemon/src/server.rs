@@ -546,7 +546,8 @@ impl Daemon {
 
     async fn handle(&self, request: Request) -> Response {
         let result = match request {
-            Request::Submit(submit) => self.submit(&submit),
+            Request::Submit(submit) => self.submit(&submit, false),
+            Request::SubmitOversubscribed(submit) => self.submit(&submit, true),
             Request::SubmitArray(array) => self.submit_array(&array),
             Request::Status(status) => self.status(&status),
             Request::Show(show) => self.show(&show),
@@ -563,9 +564,9 @@ impl Daemon {
         result.unwrap_or_else(Response::from)
     }
 
-    fn submit(&self, submit: &Submit) -> Result<Response, RequestError> {
+    fn submit(&self, submit: &Submit, oversubscribe: bool) -> Result<Response, RequestError> {
         let mut shared = self.lock();
-        let id = shared.state.submit(submit, now_ms())?;
+        let id = shared.state.submit_job(submit, now_ms(), oversubscribe)?;
         let next = shared.state.next_id();
         // Nothing is promised to the client, or visible to the scheduler,
         // until the job is on disk.

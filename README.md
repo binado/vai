@@ -62,7 +62,7 @@ vai reads its commands from the file `INPUT`, or from standard input when `INPUT
 ## The daemon
 
 ```text
-vai submit [--cpus N] [--threads auto|N|off] [--label L] [--session ID] [--json] -- ARGV…
+vai submit [-O|--oversubscribe] [--cpus N] [--threads auto|N|off] [--label L] [--session ID] [--json] -- ARGV…
 vai submit --array NAME [--cpus N] … < jobs.jsonl
 vai ps [TARGET] [--all | --session ID] [--json]
 vai show TARGET
@@ -75,6 +75,8 @@ vai daemon [--cpus N] [start | stop [--force] | restart | status]
 ```
 
 `vai submit` queues one job with a per-user daemon. Jobs submitted to the same daemon share a budget of requested CPUs: a job starts once its `--cpus` (default 1) fit in what running jobs leave free. Queued jobs start in submit order, except that a later, smaller job starts while an earlier, larger one waits (FIFO with backfill). A job that needs more CPUs than the whole budget is refused. The budget is the number of physical cores, or `vai daemon --cpus N`, or `$VAI_CPUS`. It is a coordination, not a limit: vai does not stop a job from using more cores, and processes outside the daemon are not counted.
+
+Use `vai submit -O -- cargo fmt` (or `--oversubscribe`) to start a single job even when the budget is full. Its requested CPUs still count toward the budget, so ordinary jobs wait until enough CPUs are free. The job uses the usual logs, status and cancellation. Array submissions use the shared budget.
 
 - A job runs `ARGV` directly, never through a shell, in the caller's current directory and with the caller's environment, both captured at submission. Environment variables that are not UTF-8 are left out, with a warning. Its standard input is `/dev/null`, and it leads its own process group.
 - On top of the captured environment, every job gets `VAI_JOB_ID` (its id) and `CUDA_VISIBLE_DEVICES` (empty: there are no GPUs yet). `--threads` chooses the thread variables `OMP_NUM_THREADS`, `OPENBLAS_NUM_THREADS`, `MKL_NUM_THREADS`, `JULIA_NUM_THREADS` and `RAYON_NUM_THREADS`: `auto` (default) sets them to `--cpus`, `N` sets them to `N` whatever `--cpus`, and `off` sets none, leaving the captured environment as is. The variables vai sets override captured values, and are recorded as `env_set` in the job's record once it starts.

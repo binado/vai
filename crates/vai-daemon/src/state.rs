@@ -9,13 +9,12 @@ use vai_api::{
 
 /// What the daemon knows about its jobs and its CPU budget.
 ///
-/// [`State::restore`] can leave more CPUs reserved than the capacity, when jobs
-/// that outlived the daemon hold more than a smaller new budget; nothing starts
-/// until they end.
+/// Oversubscribed jobs and jobs restored under a smaller budget can reserve
+/// more CPUs than the capacity.
 #[derive(Debug)]
 pub struct State {
     capacity: NonZeroU32,
-    reserved: u32,
+    reserved: u64,
     next_id: JobId,
     jobs: BTreeMap<JobId, Job>,
     queued: BTreeSet<JobId>,
@@ -28,6 +27,7 @@ pub struct State {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Job {
     record: JobRecord,
+    oversubscribe: bool,
     env: Option<BTreeMap<String, String>>,
 }
 
@@ -208,7 +208,14 @@ impl State {
             if id >= state.next_id {
                 state.next_id = id.next().unwrap_or(id);
             }
-            state.jobs.insert(id, Job { record, env: None });
+            state.jobs.insert(
+                id,
+                Job {
+                    record,
+                    env: None,
+                    oversubscribe: false,
+                },
+            );
         }
         for job in state.jobs.values() {
             let record = job.record();
@@ -224,7 +231,8 @@ impl State {
             .jobs
             .values()
             .filter(|job| job.state().holds_reservation())
-            .fold(0, |sum, job| sum.saturating_add(job.cpus().get()));
+            .map(|job| u64::from(job.cpus().get()))
+            .sum();
         (state, changed)
     }
 
@@ -235,7 +243,7 @@ impl State {
 
     /// The CPUs no job holds.
     pub fn free_cpus(&self) -> u32 {
-        self.capacity.get().saturating_sub(self.reserved)
+        u64::from(self.capacity.get()).saturating_sub(self.reserved) as u32
     }
 
     /// The id the next submitted job gets.
@@ -249,13 +257,25 @@ impl State {
     ///
     /// [`StateError::TooLarge`] when it needs more CPUs than the capacity.
     pub fn submit(&mut self, submit: &Submit, now_ms: u64) -> Result<JobId, StateError> {
-        self.check_fits(submit.cpus)?;
+        self.submit_job(submit, now_ms, false)
+    }
+
+    pub(crate) fn submit_job(
+        &mut self,
+        submit: &Submit,
+        now_ms: u64,
+        oversubscribe: bool,
+    ) -> Result<JobId, StateError> {
+        if !oversubscribe {
+            self.check_fits(submit.cpus)?;
+        }
         let id = self.next_id;
         self.next_id = id.next().ok_or(StateError::IdsExhausted)?;
         self.jobs.insert(
             id,
             Job {
                 record: JobRecord::queued(id, submit, now_ms),
+                oversubscribe,
                 env: Some(submit.env.clone()),
             },
         );
@@ -301,6 +321,7 @@ impl State {
                 *id,
                 Job {
                     record,
+                    oversubscribe: false,
                     env: Some(submit.env.clone()),
                 },
             );
@@ -406,7 +427,7 @@ impl State {
         job.record
             .end_with_usage(end.into(), now_ms, exit, rusage)?;
         job.env = None;
-        self.reserved -= job.cpus().get();
+        self.reserved -= u64::from(job.cpus().get());
         Ok(())
     }
 
@@ -544,20 +565,24 @@ impl State {
         Ok(())
     }
 
-    /// The queued jobs in submit order, with the CPUs each needs.
-    pub(crate) fn queued(&self) -> impl Iterator<Item = (JobId, NonZeroU32)> + '_ {
-        self.queued
-            .iter()
-            .map(|id| (*id, self.jobs[id].record().cpus()))
+    /// The queued jobs in submit order, with their reservations and bypass flags.
+    pub(crate) fn queued(&self) -> impl Iterator<Item = (JobId, NonZeroU32, bool)> + '_ {
+        self.queued.iter().map(|id| {
+            let job = &self.jobs[id];
+            (*id, job.cpus(), job.oversubscribe)
+        })
     }
 
-    /// Starts a queued job and reserves its CPUs. The scheduler only passes
-    /// queued jobs that fit.
+    /// Starts a queued job and reserves its CPUs.
     pub(crate) fn start(&mut self, id: JobId) {
+        let free = self.free_cpus();
         let job = self.jobs.get_mut(&id).expect("scheduled jobs exist");
+        assert!(
+            job.oversubscribe || job.cpus().get() <= free,
+            "scheduled jobs fit or bypass the budget"
+        );
         assert!(self.queued.remove(&id), "scheduled jobs are queued");
         job.record.mark_running().expect("queued jobs can start");
-        self.reserved += job.cpus().get();
-        assert!(self.reserved <= self.capacity.get(), "scheduled jobs fit");
+        self.reserved += u64::from(job.cpus().get());
     }
 }

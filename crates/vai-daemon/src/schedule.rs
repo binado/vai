@@ -23,7 +23,7 @@ impl Start {
     }
 }
 
-/// Starts every queued job that fits, in submit order, and returns them.
+/// Starts every queued job that fits or bypasses the budget, in submit order.
 ///
 /// The policy is FIFO with backfill: a later, smaller job starts when an
 /// earlier, larger one does not fit yet. Started jobs are `Running` and hold their CPUs when this
@@ -31,14 +31,11 @@ impl Start {
 pub fn schedule(state: &mut State) -> Vec<Start> {
     let mut free = state.free_cpus();
     let mut starts = Vec::new();
-    for (id, cpus) in state.queued() {
-        if free == 0 {
-            break;
-        }
-        if cpus.get() > free {
+    for (id, cpus, oversubscribe) in state.queued() {
+        if !oversubscribe && cpus.get() > free {
             continue;
         }
-        free -= cpus.get();
+        free = free.saturating_sub(cpus.get());
         starts.push(Start { id, cpus });
     }
     for start in &starts {
