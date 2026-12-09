@@ -102,6 +102,8 @@ impl Home {
             .to_owned()
     }
 
+    // Tests call this as `home.until`, next to the other `Home` helpers.
+    #[allow(clippy::unused_self)]
     pub fn until(&self, what: &str, mut done: impl FnMut() -> bool) {
         let deadline = Instant::now() + Duration::from_secs(10);
         while !done() {

@@ -242,6 +242,8 @@ impl State {
     }
 
     /// The CPUs no job holds.
+    // `capacity` is a `u32`, so the saturated difference fits in `u32`.
+    #[allow(clippy::cast_possible_truncation)]
     pub fn free_cpus(&self) -> u32 {
         u64::from(self.capacity.get()).saturating_sub(self.reserved) as u32
     }

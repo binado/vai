@@ -210,6 +210,8 @@ impl Vai {
     }
 }
 
+// `tool_handler` emits an async impl that does not await. The lint is newer than the MSRV.
+#[allow(unknown_lints, clippy::unused_async_trait_impl)]
 #[tool_handler(name = "vai")]
 impl ServerHandler for Vai {}
 

@@ -56,15 +56,15 @@ fn stderr(output: &Output) -> String {
 }
 
 #[track_caller]
-fn assert_stdout(output: Output, expected: &str) {
-    assert!(output.status.success(), "{}", stderr(&output));
-    assert_eq!(stdout(&output), expected);
+fn assert_stdout(output: &Output, expected: &str) {
+    assert!(output.status.success(), "{}", stderr(output));
+    assert_eq!(stdout(output), expected);
 }
 
 #[track_caller]
-fn assert_failure(output: Output, code: i32, message: &str) {
-    assert_eq!(output.status.code(), Some(code), "{}", stderr(&output));
-    assert!(stderr(&output).contains(message), "{}", stderr(&output));
+fn assert_failure(output: &Output, code: i32, message: &str) {
+    assert_eq!(output.status.code(), Some(code), "{}", stderr(output));
+    assert!(stderr(output).contains(message), "{}", stderr(output));
 }
 
 // Input
@@ -72,13 +72,13 @@ fn assert_failure(output: Output, code: i32, message: &str) {
 #[test]
 fn reads_commands_from_standard_input() {
     let home = Home::new();
-    assert_stdout(run(&home, &[], &echoes(&["a", "b"])), "a\nb\n");
+    assert_stdout(&run(&home, &[], &echoes(&["a", "b"])), "a\nb\n");
 }
 
 #[test]
 fn a_dash_reads_standard_input() {
     let home = Home::new();
-    assert_stdout(run(&home, &["-"], &echoes(&["a", "b"])), "a\nb\n");
+    assert_stdout(&run(&home, &["-"], &echoes(&["a", "b"])), "a\nb\n");
 }
 
 #[test]
@@ -94,14 +94,14 @@ fn reads_commands_from_a_file() {
         &jsonl(&echoes(&["stdin"])),
     );
 
-    assert_stdout(output, "a\nb\n");
+    assert_stdout(&output, "a\nb\n");
 }
 
 #[test]
 fn a_missing_file_is_an_error() {
     let home = Home::new();
     assert_failure(
-        run_text(&home, &["/nonexistent/vai-commands.jsonl"], ""),
+        &run_text(&home, &["/nonexistent/vai-commands.jsonl"], ""),
         1,
         "failed to read `/nonexistent/vai-commands.jsonl`",
     );
@@ -110,7 +110,7 @@ fn a_missing_file_is_an_error() {
 #[test]
 fn empty_input_runs_nothing_and_does_not_start_the_daemon() {
     let home = Home::new();
-    assert_stdout(run_text(&home, &[], "\n  \n"), "");
+    assert_stdout(&run_text(&home, &[], "\n  \n"), "");
     assert!(!home.state().exists());
 }
 
@@ -119,9 +119,9 @@ fn blank_lines_are_skipped_but_counted() {
     let home = Home::new();
     let input = "\n[\"echo\",\"a\"]\n   \n\t\r\n[\"echo\",\"b\"]\n\n[\"echo\",1]\n";
 
-    assert_failure(run_text(&home, &[], input), 1, "line 7:");
+    assert_failure(&run_text(&home, &[], input), 1, "line 7:");
     assert_stdout(
-        run_text(&home, &[], "\n[\"echo\",\"a\"]\n   \n\r\n[\"echo\",\"b\"]"),
+        &run_text(&home, &[], "\n[\"echo\",\"a\"]\n   \n\r\n[\"echo\",\"b\"]"),
         "a\nb\n",
     );
 }
@@ -130,7 +130,7 @@ fn blank_lines_are_skipped_but_counted() {
 fn crlf_line_endings_are_accepted() {
     let home = Home::new();
     assert_stdout(
-        run_text(&home, &[], "[\"echo\",\"a\"]\r\n[\"echo\",\"b\"]\r\n"),
+        &run_text(&home, &[], "[\"echo\",\"a\"]\r\n[\"echo\",\"b\"]\r\n"),
         "a\nb\n",
     );
 }
@@ -154,7 +154,7 @@ fn a_bad_line_queues_nothing() {
         ),
     ] {
         let input = format!("[\"touch\",\"ran\"]\n{line}\n");
-        assert_failure(run_text(&home, &[], &input), 1, message);
+        assert_failure(&run_text(&home, &[], &input), 1, message);
     }
     assert!(!home.state().exists(), "nothing reached the daemon");
 }
@@ -171,7 +171,7 @@ fn every_line_must_be_an_array_of_strings() {
         "echo a",
     ] {
         assert_failure(
-            run_text(&home, &[], line),
+            &run_text(&home, &[], line),
             1,
             "line 1: not a JSON array of strings",
         );
@@ -185,7 +185,7 @@ fn a_newline_in_an_argument_stays_one_argument() {
     let input = r#"["sh","-c","printf \"<%s>\" \"$0\"","a\nb"]"#;
 
     // vai ends the command's unterminated last line.
-    assert_stdout(run_text(&home, &[], input), "<a\nb>\n");
+    assert_stdout(&run_text(&home, &[], input), "<a\nb>\n");
 }
 
 // Arguments
@@ -266,7 +266,7 @@ fn daemon_subcommand_arguments_are_checked() {
 fn arguments_are_passed_without_a_shell() {
     let home = Home::new();
     assert_stdout(
-        run(
+        &run(
             &home,
             &[],
             &[sh(
@@ -282,7 +282,7 @@ fn arguments_are_passed_without_a_shell() {
 fn output_comes_in_input_order_whichever_command_ends_first() {
     let home = Home::new();
     assert_stdout(
-        run(
+        &run(
             &home,
             &[],
             &[sh("sleep 0.3; echo slow", &[]), argv(&["echo", "fast"])],
@@ -311,7 +311,7 @@ fn each_commands_output_is_whole_stdout_then_stderr() {
 fn a_missing_final_newline_does_not_join_two_commands() {
     let home = Home::new();
     assert_stdout(
-        run(
+        &run(
             &home,
             &[],
             &[argv(&["printf", "a"]), argv(&["printf", "b"])],
@@ -325,7 +325,7 @@ fn standard_input_of_the_commands_is_not_vais() {
     let home = Home::new();
     // `cat` would otherwise wait for the rest of vai's own input.
     assert_stdout(
-        run(&home, &[], &[argv(&["cat"]), argv(&["echo", "after"])]),
+        &run(&home, &[], &[argv(&["cat"]), argv(&["echo", "after"])]),
         "after\n",
     );
 }

@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use serde_json::json;
 use vai_api::{Argv, ArrayName, Exit, JobId, JobRecord, JobState, Process, Submit, Target};
-use vai_daemon::{Cancellation, End, State, StateError, schedule};
+use vai_daemon::{Cancellation, End, Job, State, StateError, schedule};
 
 fn cpus(n: u32) -> NonZeroU32 {
     NonZeroU32::new(n).unwrap()
@@ -174,7 +174,7 @@ fn a_queued_job_is_cancelled_at_once_and_never_starts() {
     assert_eq!(job.state(), JobState::Cancelled);
     assert_eq!(job.record().ended_ms(), Some(5));
     assert!(job.env().is_none(), "the environment is dropped");
-    assert!(schedule(&mut state).is_empty());
+    assert_eq!(schedule(&mut state).as_slice(), []);
     assert_eq!(state.cancel(id, 6), Ok(Cancellation::AlreadyFinal));
 }
 
@@ -241,7 +241,7 @@ fn listing_puts_stale_jobs_first_and_filters_by_session() {
     let ids = |records: Vec<&JobRecord>| records.iter().map(|r| r.id().get()).collect::<Vec<_>>();
     assert_eq!(ids(state.list(None)), [2, 3, 1]);
     assert_eq!(ids(state.list(Some("a"))), [3, 1]);
-    assert!(state.list(Some("c")).is_empty());
+    assert_eq!(state.list(Some("c")).as_slice(), [] as [&JobRecord; 0]);
 }
 
 #[test]
@@ -280,7 +280,7 @@ fn restoring_orphans_live_jobs_loses_dead_ones_and_stales_queued_ones() {
         *process == alive
     });
 
-    let states: Vec<_> = state.jobs().map(|job| job.state()).collect();
+    let states: Vec<_> = state.jobs().map(Job::state).collect();
     assert_eq!(
         states,
         [
@@ -308,7 +308,7 @@ fn a_fresh_job_waits_for_an_orphan_and_starts_once_it_is_lost() {
     let fresh = submit(&mut state, 4).unwrap();
     assert_eq!(fresh, JobId::new(2));
 
-    assert!(schedule(&mut state).is_empty());
+    assert_eq!(schedule(&mut state).as_slice(), []);
 
     state
         .finish(JobId::new(1), End::Lost, None, None, 1)
@@ -323,7 +323,7 @@ fn orphans_over_a_smaller_budget_block_everything_until_they_end() {
     let (mut state, _) = State::restore(cpus(4), records, JobId::new(2), 0, |_| true);
     assert_eq!(state.free_cpus(), 0);
     submit(&mut state, 1).unwrap();
-    assert!(schedule(&mut state).is_empty());
+    assert_eq!(schedule(&mut state).as_slice(), []);
     state
         .finish(JobId::new(1), End::Lost, None, None, 1)
         .unwrap();
@@ -469,7 +469,7 @@ fn array_jobs_are_scheduled_like_any_other_jobs() {
     let other = submit(&mut state, 1).unwrap();
 
     assert_eq!(started(&mut state), [1, 2]);
-    assert!(schedule(&mut state).is_empty());
+    assert_eq!(schedule(&mut state).as_slice(), []);
     state
         .finish(JobId::new(1), End::Succeeded, Some(Exit::Code(0)), None, 1)
         .unwrap();
