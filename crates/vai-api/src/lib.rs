@@ -8,7 +8,6 @@
 //! crates) goes through. Without it the crate does no I/O and has no async
 //! runtime.
 #![warn(missing_docs)]
-#![forbid(unsafe_code)]
 
 mod argv;
 #[cfg(feature = "client")]

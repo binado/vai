@@ -5,7 +5,6 @@
 //! [`schedule`] is a pure function over [`State`], so the policy is tested
 //! without sockets, processes or an async runtime. The daemon is Unix only.
 #![warn(missing_docs)]
-#![forbid(unsafe_code)]
 
 mod environment;
 mod host;

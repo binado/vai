@@ -12,6 +12,9 @@ keywords = ["scheduler", "jobs", "client", "jsonl"]
 categories = ["encoding"]
 exclude = ["AGENTS.md", "CLAUDE.md"]
 
+[lints]
+workspace = true
+
 [features]
 default = ["client"]
 # The async client: connecting to the daemon, starting it, typed requests.

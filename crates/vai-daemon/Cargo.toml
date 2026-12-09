@@ -12,6 +12,9 @@ documentation = "https://docs.rs/vai-daemon"
 keywords = ["scheduler", "jobs", "daemon", "cpu"]
 categories = ["concurrency", "os::unix-apis"]
 
+[lints]
+workspace = true
+
 [dependencies]
 nix = { version = "0.32", default-features = false, features = ["signal", "fs", "process"] }
 num_cpus = "1.17"
