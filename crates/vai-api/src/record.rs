@@ -77,6 +77,8 @@ impl JobRecord {
 
     /// Makes the job a member of an array: `job` names the array and the
     /// job's index in it, counting from 0.
+    // Taking `&ArrayJob` would change the public signature.
+    #[allow(clippy::needless_pass_by_value)]
     #[must_use]
     pub fn in_array(mut self, job: ArrayJob) -> Self {
         self.index = Some(job.index());

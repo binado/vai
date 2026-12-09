@@ -24,6 +24,8 @@ fn row(buffer: &Buffer, y: u16) -> String {
 /// The foreground of the first cell of `word` on line `y`.
 fn color_of(buffer: &Buffer, y: u16, word: &str) -> Color {
     let x = row(buffer, y).find(word).expect("word on the line");
+    // Rows are `u16` cells wide, so a prefix on one row fits in `u16`.
+    #[allow(clippy::cast_possible_truncation)]
     let x = row(buffer, y)[..x].chars().count() as u16;
     buffer[(x, y)].fg
 }

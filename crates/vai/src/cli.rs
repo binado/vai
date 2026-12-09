@@ -67,7 +67,7 @@ pub struct RunArgs {
 }
 
 /// Where the commands are read from.
-#[derive(Debug)]
+#[derive(Clone, Copy, Debug)]
 pub enum Input<'a> {
     /// Standard input.
     Stdin,
@@ -88,7 +88,7 @@ impl RunArgs {
 
 /// The arguments of the subcommands that talk to the daemon.
 pub mod jobs {
-    use super::*;
+    use super::{Args, ArrayName, Duration, NonZeroU32, PathBuf, Subcommand, Target, Threads};
 
     /// What a job asks of the daemon, for `vai submit` and `vai run`.
     #[derive(Debug, Args)]

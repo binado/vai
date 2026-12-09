@@ -70,6 +70,8 @@ impl Argvs {
     }
 
     /// The commands, in order.
+    // `IntoIterator` for `&Argvs` would add to the public API.
+    #[allow(clippy::iter_without_into_iter)]
     pub fn iter(&self) -> std::slice::Iter<'_, Argv> {
         self.0.iter()
     }

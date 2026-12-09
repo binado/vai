@@ -65,7 +65,7 @@ pub async fn run(args: &RunArgs) -> Result<Exit, Error> {
     };
 
     let mut jobs = jobs;
-    jobs.sort_by_key(|job| job.index());
+    jobs.sort_by_key(JobRecord::index);
     for job in &jobs {
         copy(&client.paths().stdout(job.id()), &mut io::stdout().lock())
             .map_err(Error::WriteStdout)?;

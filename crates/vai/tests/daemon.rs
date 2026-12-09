@@ -3,6 +3,7 @@
 
 mod common;
 
+use std::fmt::Write as _;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
@@ -510,7 +511,10 @@ fn m0_jobs_share_a_budget_and_survive_a_daemon_crash() {
     assert_eq!(waited["jobs"][0]["state"], "lost");
     assert_eq!(waited["jobs"][1]["state"], "stale");
 
-    let expected: String = (0..20).map(|i| format!("{i}\n")).collect();
+    let mut expected = String::new();
+    for i in 0..20 {
+        let _ = writeln!(expected, "{i}");
+    }
     assert_eq!(
         home.ok(&["logs", "1"]),
         expected,

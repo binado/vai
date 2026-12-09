@@ -52,7 +52,11 @@ async fn event_loop(terminal: &mut DefaultTerminal, client: &Client) -> io::Resu
                     report(&mut app, result.map(|_| format!("resubmitted {id}")));
                 }
             }
-            last = Instant::now() - REFRESH;
+            // Backdate the refresh so the next iteration reloads at once.
+            #[allow(clippy::unchecked_time_subtraction)]
+            {
+                last = Instant::now() - REFRESH;
+            }
         }
         if last.elapsed() >= REFRESH {
             refresh(&mut app, client).await;

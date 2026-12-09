@@ -95,6 +95,8 @@ pub(crate) fn exit(status: ExitStatus) -> Option<Exit> {
 /// not reuse a pid while it names a live group, so a group that exists is the
 /// job's, even after its leader was reaped and the leader's pid taken by
 /// another process.
+// `State::restore` takes `FnMut(&Process)`, so this stays a reference.
+#[allow(clippy::trivially_copy_pass_by_ref)]
 pub(crate) fn alive(process: &Process) -> bool {
     group_exists(process.pid())
 }

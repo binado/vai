@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use tempfile::TempDir;
 use vai_api::{
-    Argv, Argvs, ArrayName, Client, Error, JobId, JobState, LogRange, LogStream, Logs, Paths,
-    Status, SubmitOptions, Target,
+    Argv, Argvs, ArrayName, Client, Error, JobId, JobRecord, JobState, LogRange, LogStream, Logs,
+    Paths, Status, SubmitOptions, Target,
 };
 
 /// A state directory, and the daemon a client starts in it. Dropping it
@@ -113,7 +113,7 @@ async fn an_array_is_submitted_and_waited_for_by_name() {
         .wait(vec![Target::Array(name.clone())], Some(LONG))
         .await
         .unwrap();
-    let states: Vec<_> = waited.jobs.iter().map(|job| job.state()).collect();
+    let states: Vec<_> = waited.jobs.iter().map(JobRecord::state).collect();
     assert_eq!(
         states
             .iter()

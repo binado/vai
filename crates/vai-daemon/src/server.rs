@@ -25,7 +25,7 @@ use vai_api::{
 
 use crate::environment::job_env;
 use crate::process::{self, GRACE};
-use crate::state::Cancellation;
+use crate::state::{Cancellation, Job};
 use vai_api::Paths;
 
 use crate::{End, State, StateError, Store, StoreError, schedule};
@@ -354,7 +354,7 @@ impl Shared {
 
     /// Tells the waiters of job `id` its state.
     fn notify(&mut self, id: JobId) {
-        let Some(state) = self.state.job(id).map(|job| job.state()) else {
+        let Some(state) = self.state.job(id).map(Job::state) else {
             return;
         };
         self.watches
@@ -368,7 +368,7 @@ impl Shared {
     /// say which record is behind.
     fn changed(&mut self, id: JobId) {
         if let Err(error) = self.persist(id) {
-            let state = self.state.job(id).map(|job| job.state());
+            let state = self.state.job(id).map(Job::state);
             eprintln!(
                 "vai: job {id} is now {}, but its record could not be written: {error}",
                 state.map_or("gone", JobState::as_str),
@@ -378,7 +378,7 @@ impl Shared {
     }
 
     fn subscribe(&mut self, id: JobId) -> watch::Receiver<JobState> {
-        let state = self.state.job(id).map_or(JobState::Lost, |job| job.state());
+        let state = self.state.job(id).map_or(JobState::Lost, Job::state);
         self.watches
             .entry(id)
             .or_insert_with(|| watch::channel(state).0)
@@ -738,7 +738,7 @@ impl Daemon {
                 let named = shared.resolve(&clean.targets)?;
                 // Every named job must be final, even one too young to go.
                 for id in &named {
-                    let state = shared.state.job(*id).map(|job| job.state());
+                    let state = shared.state.job(*id).map(Job::state);
                     if let Some(state) = state.filter(|state| !state.is_final()) {
                         return Err(RequestError::NotFinal { id: *id, state });
                     }
