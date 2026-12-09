@@ -2,7 +2,7 @@
 
 The daemon, built bottom-up from `DESIGN.md`: the state and the scheduling policy
 (pure, tested with plain `#[test]`s), the store, process handling, and the tokio
-server. Unix only. `#![forbid(unsafe_code)]`: platform calls go through `nix`
+server. Unix only. The workspace lints forbid `unsafe_code`: platform calls go through `nix`
 and `wait4` (reaping a job's leader with its rusage; `nix` does not expose `wait4`).
 
 ## Modules

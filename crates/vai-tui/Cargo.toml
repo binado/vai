@@ -12,6 +12,9 @@ keywords = ["tui", "scheduler", "jobs", "ratatui"]
 categories = ["command-line-utilities"]
 exclude = ["AGENTS.md", "CLAUDE.md"]
 
+[lints]
+workspace = true
+
 [dependencies]
 ratatui = "0.30"
 shlex = "2.0"

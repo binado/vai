@@ -8,3 +8,10 @@ edition = "2024"
 rust-version = "1.95"
 license = "MIT"
 repository = "https://github.com/binado/vai"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+# Below individual lints, so a more specific allow or deny overrides the group.
+all = { level = "warn", priority = -1 }

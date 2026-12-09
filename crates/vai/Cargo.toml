@@ -12,6 +12,9 @@ keywords = ["cli", "parallel", "runner", "argv", "jsonl"]
 categories = ["command-line-utilities", "concurrency"]
 exclude = ["AGENTS.md", "CLAUDE.md"]
 
+[lints]
+workspace = true
+
 [dependencies]
 clap = { version = "4.5", features = ["derive", "env"] }
 console = { version = "0.16", default-features = false, features = ["std"] }

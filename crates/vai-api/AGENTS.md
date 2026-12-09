@@ -4,7 +4,7 @@ The API of the daemon, for every client (CLI, `vai mcp`, a later TUI, other crat
 the vocabulary (ids, states, targets, thread settings, the handshake and the
 requests) and, behind the default `client` feature, the async `Client`. Without
 `client` it depends only on `serde` and `thiserror`: no tokio, no I/O. With it, on
-tokio, `serde_json` and `etcetera`. No CLI crates either way. `#![forbid(unsafe_code)]`.
+tokio, `serde_json` and `etcetera`. No CLI crates either way. The workspace lints forbid `unsafe_code`.
 
 ## API
 
