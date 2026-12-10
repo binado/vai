@@ -381,6 +381,15 @@ fn an_array_survives_a_daemon_crash_without_a_file_of_its_own() {
 }
 
 #[test]
+fn a_daemon_started_with_exit_when_idle_exits_when_nothing_runs() {
+    let home = Home::new();
+    home.ok(&["daemon", "--exit-when-idle", "200ms", "start"]);
+    let socket = home.state().join("vai.sock");
+    // Look at the socket, not at the daemon: a probe would count as a client.
+    home.until("the idle daemon to exit", || !socket.exists());
+}
+
+#[test]
 fn the_daemon_starts_on_demand_and_stops_on_request() {
     let home = Home::new();
     let status = home.vai(&["daemon", "status"]);

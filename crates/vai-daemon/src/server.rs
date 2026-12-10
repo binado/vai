@@ -846,6 +846,8 @@ impl Daemon {
             }
             if failed {
                 self.wake.notify_one();
+                // A job that failed to start has no supervisor to say it ended.
+                self.activity.notify_one();
             }
         }
     }

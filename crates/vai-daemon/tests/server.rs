@@ -840,3 +840,10 @@ async fn a_daemon_with_a_connected_client_does_not_exit() {
     drop(stream);
     assert!(exits_within(daemon.task, Duration::from_secs(10)).await);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_daemon_exits_after_its_only_job_failed_to_start() {
+    let daemon = start_idle(Duration::from_millis(100)).await;
+    daemon.submit(1, &["/no/such/program"]).await;
+    assert!(exits_within(daemon.task, Duration::from_secs(10)).await);
+}

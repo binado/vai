@@ -293,7 +293,10 @@ pub fn serve_daemon(args: &jobs::Daemon) -> Result<Exit, Error> {
 
 /// `vai daemon <action>`.
 pub async fn daemon(action: &jobs::DaemonAction, args: &jobs::Daemon) -> Result<Exit, Error> {
-    let client = client()?;
+    let mut client = client()?;
+    if let Some(after) = args.exit_when_idle {
+        client = client.with_exit_when_idle(after);
+    }
     match action {
         jobs::DaemonAction::Start => {
             if !client.start_daemon(args.cpus).await? {
