@@ -17,7 +17,7 @@ pub enum Threads {
     Auto,
     /// This many, whatever the job's CPUs.
     Count(NonZeroU32),
-    /// vai sets no thread variables; the submitted environment is used as is.
+    /// vai sets no thread variables; the added environment is used as is.
     Off,
 }
 

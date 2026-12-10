@@ -1,4 +1,4 @@
-//! The environment variables vai sets for a job, on top of the submitted one.
+//! The environment variables vai sets for a job, on top of the added one.
 
 use std::collections::BTreeMap;
 
@@ -13,7 +13,7 @@ const THREAD_VARS: [&str; 5] = [
     "RAYON_NUM_THREADS",
 ];
 
-/// The variables vai sets for `job`. They override the submitted
+/// The variables vai sets for `job`. They override the added
 /// environment.
 ///
 /// The thread variables follow `job.threads()`; `CUDA_VISIBLE_DEVICES` (empty:

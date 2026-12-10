@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use serde_json::json;
 use vai_api::{
-    Argv, Argvs, ArrayName, Client, JobId, JobRecord, JobState, LogRange, LogStream, Logs, Paths,
-    Status, SubmitOptions,
+    AddOptions, Argv, Argvs, ArrayName, Client, JobId, JobRecord, JobState, LogRange, LogStream,
+    Logs, Paths, Status,
 };
 use vai_daemon::{Config, DaemonError, serve, signal_stop};
 
@@ -26,12 +26,12 @@ pub(crate) fn client() -> Result<Client, Error> {
     Ok(Client::from_env()?.with_program(program))
 }
 
-/// What the commands that queue jobs submit them with. Variables of the
+/// What the commands that queue jobs add them with. Variables of the
 /// environment that are not UTF-8 cannot cross the socket and are left out,
 /// with a warning.
-pub(crate) fn options(settings: &jobs::Settings) -> SubmitOptions {
+pub(crate) fn options(settings: &jobs::Settings) -> AddOptions {
     warn_about_environment();
-    let mut options = SubmitOptions::new()
+    let mut options = AddOptions::new()
         .cpus(settings.cpus)
         .threads(settings.threads);
     if let Some(label) = &settings.label {
@@ -59,17 +59,17 @@ pub(crate) fn shown(argv: &Argv) -> String {
     shell::quote(argv.words()).unwrap_or_else(|_| format!("{:?}", argv.words()))
 }
 
-pub async fn submit(args: &jobs::Submit) -> Result<Exit, Error> {
+pub async fn add(args: &jobs::Add) -> Result<Exit, Error> {
     if let Some(name) = &args.array {
-        return submit_array(args, name).await;
+        return add_array(args, name).await;
     }
     let argv = Argv::new(args.argv.clone())?;
     let client = client()?;
     let options = options(&args.settings);
     let id = if args.oversubscribe {
-        client.submit_oversubscribed(argv, options).await?
+        client.add_oversubscribed(argv, options).await?
     } else {
-        client.submit(argv, options).await?
+        client.add(argv, options).await?
     };
     if args.json {
         println!("{}", json!({ "id": id }));
@@ -79,10 +79,10 @@ pub async fn submit(args: &jobs::Submit) -> Result<Exit, Error> {
     Ok(Exit::Success)
 }
 
-async fn submit_array(args: &jobs::Submit, name: &ArrayName) -> Result<Exit, Error> {
+async fn add_array(args: &jobs::Add, name: &ArrayName) -> Result<Exit, Error> {
     let argvs = Argvs::new(input::parse(&input::read(Input::Stdin)?)?)?;
     let ids = client()?
-        .submit_array(name.clone(), argvs, options(&args.settings))
+        .add_array(name.clone(), argvs, options(&args.settings))
         .await?;
     if args.json {
         println!("{}", json!({ "array": name, "ids": ids }));
@@ -113,7 +113,7 @@ pub async fn ps(args: &jobs::Ps) -> Result<Exit, Error> {
         .collect();
     if !stale.is_empty() {
         style::hint(format!(
-            "stale jobs were queued when the daemon stopped; run them again with `vai resubmit {}` or `vai resubmit --stale`",
+            "stale jobs were queued when the daemon stopped; run them again with `vai requeue {}` or `vai requeue --stale`",
             stale.join(" ")
         ));
     }
@@ -252,13 +252,13 @@ pub async fn clean(args: &jobs::Clean) -> Result<Exit, Error> {
     Ok(Exit::Success)
 }
 
-pub async fn resubmit(args: &jobs::Resubmit) -> Result<Exit, Error> {
+pub async fn requeue(args: &jobs::Requeue) -> Result<Exit, Error> {
     warn_about_environment();
     let client = client()?;
     let ids = if args.stale {
-        client.resubmit_stale().await?
+        client.requeue_stale().await?
     } else {
-        client.resubmit(args.targets.clone()).await?
+        client.requeue(args.targets.clone()).await?
     };
     print_ids(&ids);
     Ok(Exit::Success)

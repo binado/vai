@@ -70,7 +70,7 @@ fn statuses_use_semaphore_colors() {
 fn the_keymap_is_at_the_bottom() {
     let buffer = draw(&app());
     let last = row(&buffer, 9);
-    for word in ["logs", "cancel", "resubmit", "quit"] {
+    for word in ["logs", "cancel", "requeue", "quit"] {
         assert!(last.contains(word), "{last}");
     }
     assert!(!last.contains("pause"));

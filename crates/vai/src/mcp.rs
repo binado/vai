@@ -17,7 +17,7 @@ use rmcp::{ErrorData, ServerHandler, ServiceExt, schemars, tool, tool_handler, t
 use serde::Deserialize;
 use serde_json::{Value, json};
 use vai_api::{
-    Argv, Client, JobRecord, LogRange, LogStream, Logs, Status, SubmitOptions, Target, Threads,
+    AddOptions, Argv, Client, JobRecord, LogRange, LogStream, Logs, Status, Target, Threads,
 };
 
 use crate::commands::{client, shown};
@@ -44,7 +44,7 @@ impl From<vai_api::Error> for Failure {
 
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
-struct SubmitArgs {
+struct AddArgs {
     /// Program and arguments; run directly, not through a shell.
     argv: Vec<String>,
     /// Directory to run in; defaults to the server's.
@@ -156,11 +156,11 @@ impl Vai {
     #[tool(
         description = "Queue a command with the vai daemon. Returns the job id. The command runs directly, not through a shell."
     )]
-    async fn submit(
+    async fn add(
         &self,
-        Parameters(args): Parameters<SubmitArgs>,
+        Parameters(args): Parameters<AddArgs>,
     ) -> Result<CallToolResult, ErrorData> {
-        Self::done(self.daemon.submit(args).await)
+        Self::done(self.daemon.add(args).await)
     }
 
     #[tool(
@@ -215,16 +215,16 @@ impl Vai {
 #[tool_handler(name = "vai")]
 impl ServerHandler for Vai {}
 
-/// The daemon and the session this process submits under.
+/// The daemon and the session this process adds under.
 struct Daemon {
     client: Client,
     session: String,
 }
 
 impl Daemon {
-    async fn submit(&self, args: SubmitArgs) -> Result<Value, Failure> {
+    async fn add(&self, args: AddArgs) -> Result<Value, Failure> {
         let argv = Argv::new(args.argv).map_err(|error| Failure::Params(error.to_string()))?;
-        let mut options = SubmitOptions::new().session(&self.session);
+        let mut options = AddOptions::new().session(&self.session);
         if let Some(cwd) = args.cwd {
             options = options.cwd(cwd);
         }
@@ -241,7 +241,7 @@ impl Daemon {
                 Threads::from_str(&threads).map_err(|error| Failure::Params(error.to_string()))?;
             options = options.threads(threads);
         }
-        let id = self.client.submit(argv, options).await?;
+        let id = self.client.add(argv, options).await?;
         Ok(json!({ "id": id }))
     }
 

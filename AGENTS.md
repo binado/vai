@@ -21,13 +21,13 @@ vai (bin) ──▶ vai-daemon  State + schedule() + Store + serve() over a Unix
 ```
 
 `DESIGN.md` (local, not tracked) describes the per-user daemon that runs jobs
-under a shared CPU budget. Milestone M0 is built: `vai run`, and `submit`, `ps`,
-`show`, `logs`, `wait`, `cancel`, `pause`, `resume`, `resubmit` and `daemon`, with crash recovery, and `vai mcp`.
+under a shared CPU budget. Milestone M0 is built: `vai run`, and `add`, `ps`,
+`show`, `logs`, `wait`, `cancel`, `pause`, `resume`, `requeue` and `daemon`, with crash recovery, and `vai mcp`.
 Arrays, provenance and GPUs are not.
 The binary, through `vai-daemon`, is Unix only.
 
 The binary parses the input into `Vec<Argv>` and `vai run` is a thin client of the
-daemon: it submits them as an array, waits and prints. Every frontend (the CLI,
+daemon: it adds them as an array, waits and prints. Every frontend (the CLI,
 `vai mcp`, other crates such as `binado/ensaio`) talks to the daemon through
 `vai_api::Client`, which owns connecting, starting the daemon and provenance capture;
 the binary only parses arguments and formats output. Without its default `client`

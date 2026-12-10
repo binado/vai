@@ -12,11 +12,11 @@ use crate::{Argv, Argvs, ArrayName, Provenance, Target, Threads};
 #[non_exhaustive]
 pub enum Request {
     /// Queue a job.
-    Submit(Submit),
+    Add(Add),
     /// Start a single job even when the CPU budget is full.
-    SubmitOversubscribed(Submit),
+    AddOversubscribed(Add),
     /// Queue an array: several jobs under one name.
-    SubmitArray(SubmitArray),
+    AddArray(AddArray),
     /// List jobs.
     Status(Status),
     /// Wait for jobs to reach a final state.
@@ -24,7 +24,7 @@ pub enum Request {
     /// Cancel jobs.
     Cancel(Cancel),
     /// Queue stale jobs again.
-    Resubmit(Resubmit),
+    Requeue(Requeue),
     /// Show one job's record.
     Show(Show),
     /// Read a job's output.
@@ -39,9 +39,9 @@ fn one_cpu() -> NonZeroU32 {
     NonZeroU32::MIN
 }
 
-/// A job to queue, with what the client captured when it was submitted.
+/// A job to queue, with what the client captured when it was added.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct Submit {
+pub struct Add {
     /// The command.
     pub argv: Argv,
     /// The directory it runs in.
@@ -58,7 +58,7 @@ pub struct Submit {
     /// Free text shown next to the job.
     #[serde(default)]
     pub label: Option<String>,
-    /// The session that submits the job.
+    /// The session that adds the job.
     #[serde(default)]
     pub session: Option<String>,
     /// Where the job comes from, as the client captured it.
@@ -66,7 +66,7 @@ pub struct Submit {
     pub provenance: Option<Provenance>,
 }
 
-impl Submit {
+impl Add {
     /// Runs `argv` in `cwd` with an empty environment, one CPU and
     /// [`Threads::Auto`].
     pub fn new(argv: Argv, cwd: PathBuf) -> Self {
@@ -84,9 +84,9 @@ impl Submit {
 }
 
 /// The jobs of an array to queue, which share what the client captured when
-/// it submitted them.
+/// it added them.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct SubmitArray {
+pub struct AddArray {
     /// The array's name.
     pub name: ArrayName,
     /// The commands, in index order.
@@ -105,7 +105,7 @@ pub struct SubmitArray {
     /// Free text shown next to every job.
     #[serde(default)]
     pub label: Option<String>,
-    /// The session that submits the jobs.
+    /// The session that adds the jobs.
     #[serde(default)]
     pub session: Option<String>,
     /// What the client captured at submission, shared by every job.
@@ -113,12 +113,12 @@ pub struct SubmitArray {
     pub provenance: Option<Provenance>,
 }
 
-impl SubmitArray {
-    /// One [`Submit`] per command, in index order.
-    pub fn submits(&self) -> Vec<Submit> {
+impl AddArray {
+    /// One [`Add`] per command, in index order.
+    pub fn adds(&self) -> Vec<Add> {
         self.argvs
             .iter()
-            .map(|argv| Submit {
+            .map(|argv| Add {
                 argv: argv.clone(),
                 cwd: self.cwd.clone(),
                 env: self.env.clone(),
@@ -144,7 +144,7 @@ pub struct Status {
 }
 
 /// Jobs to wait for. A wait ends when every job is final or stale, since a
-/// stale job only changes when it is resubmitted.
+/// stale job only changes when it is requeued.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Wait {
     /// The jobs and arrays to wait for.
@@ -165,7 +165,7 @@ pub struct Cancel {
 /// Stale jobs to queue again, with the environment captured anew by the
 /// client.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
-pub struct Resubmit {
+pub struct Requeue {
     /// The jobs and arrays named.
     #[serde(default)]
     pub targets: Vec<Target>,

@@ -4,7 +4,7 @@
 use std::process::ExitCode;
 use std::time::Duration;
 
-use vai_api::{Argv, Client, Paths, SubmitOptions};
+use vai_api::{AddOptions, Argv, Client, Paths};
 
 fn main() -> ExitCode {
     if let Some(code) = vai_daemon::run_if_daemon_mode() {
@@ -32,7 +32,7 @@ async fn a_client_starts_the_daemon_by_relaunching_its_executable() {
         "echo ${VAI_DAEMON_MODE:-unset}".into(),
     ])
     .unwrap();
-    let id = client.submit(argv, SubmitOptions::new()).await.unwrap();
+    let id = client.add(argv, AddOptions::new()).await.unwrap();
     let waited = client
         .wait(
             vec![vai_api::Target::Job(id)],

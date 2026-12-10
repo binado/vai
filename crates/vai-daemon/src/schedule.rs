@@ -23,7 +23,7 @@ impl Start {
     }
 }
 
-/// Starts every queued job that fits or bypasses the budget, in submit order.
+/// Starts every queued job that fits or bypasses the budget, in queue order.
 ///
 /// The policy is FIFO with backfill: a later, smaller job starts when an
 /// earlier, larger one does not fit yet. Started jobs are `Running` and hold their CPUs when this

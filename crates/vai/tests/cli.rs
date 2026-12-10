@@ -218,7 +218,7 @@ fn bare_vai_is_a_usage_error_and_lists_the_subcommands() {
     let home = Home::new();
     let output = home.with_input(&[], "");
     assert_eq!(output.status.code(), Some(2));
-    for name in ["run", "submit", "ps", "wait", "cancel", "daemon", "tui"] {
+    for name in ["run", "add", "ps", "wait", "cancel", "daemon", "tui"] {
         assert!(
             stderr(&output).contains(name),
             "{name}: {}",
@@ -228,19 +228,34 @@ fn bare_vai_is_a_usage_error_and_lists_the_subcommands() {
 }
 
 #[test]
+fn the_old_names_are_hidden_aliases() {
+    let home = Home::new();
+    let help = home.with_input(&[], "");
+    for old in ["submit", "resubmit"] {
+        assert!(!stderr(&help).contains(old), "{}", stderr(&help));
+    }
+    let id = home.json(&["submit", "--json", "--", "true"])["id"]
+        .as_u64()
+        .unwrap();
+    home.until("the job ends", || home.state_of(id) == "succeeded");
+    let output = home.vai(&["resubmit", "--stale"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+}
+
+#[test]
 fn daemon_subcommand_arguments_are_checked() {
     let home = Home::new();
     for arguments in [
-        &["submit"][..],
-        &["submit", "echo"],
-        &["submit", "--cpus", "0", "--", "true"],
-        &["submit", "--threads", "0", "--", "true"],
-        &["submit", "--array", "x", "--max-running", "2"],
-        &["submit", "--array", "a/b"],
-        &["submit", "--array", "123"],
-        &["submit", "--array", "grid", "--", "true"],
-        &["resubmit"],
-        &["resubmit", "--stale", "3"],
+        &["add"][..],
+        &["add", "echo"],
+        &["add", "--cpus", "0", "--", "true"],
+        &["add", "--threads", "0", "--", "true"],
+        &["add", "--array", "x", "--max-running", "2"],
+        &["add", "--array", "a/b"],
+        &["add", "--array", "123"],
+        &["add", "--array", "grid", "--", "true"],
+        &["requeue"],
+        &["requeue", "--stale", "3"],
         &["show"],
         &["show", "grid.x"],
         &["wait"],

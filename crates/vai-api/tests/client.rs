@@ -8,8 +8,8 @@ use tempfile::TempDir;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixListener;
 use vai_api::{
-    Argv, Client, Error, Handshake, JobId, PROTOCOL_VERSION, Paths, Request, RequestError,
-    Response, SubmitOptions, Target,
+    AddOptions, Argv, Client, Error, Handshake, JobId, PROTOCOL_VERSION, Paths, Request,
+    RequestError, Response, Target,
 };
 
 fn argv(words: &[&str]) -> Argv {
@@ -129,11 +129,11 @@ async fn an_answer_of_the_wrong_kind_is_a_protocol_error() {
 }
 
 #[tokio::test]
-async fn submit_sends_the_process_as_it_is_with_its_provenance() {
+async fn add_sends_the_process_as_it_is_with_its_provenance() {
     let fake = Fake::new();
-    let received = fake.serve(handshake(), Some(Response::Submitted { id: JobId::new(3) }));
+    let received = fake.serve(handshake(), Some(Response::Added { id: JobId::new(3) }));
     let cwd = PathBuf::from("/tmp");
-    let options = SubmitOptions::new()
+    let options = AddOptions::new()
         .cwd(&cwd)
         .env(
             [("PATH", "/bin"), ("SECRET", "x")]
@@ -143,24 +143,20 @@ async fn submit_sends_the_process_as_it_is_with_its_provenance() {
         .cpus(2.try_into().unwrap())
         .label("fit")
         .session("s");
-    let id = fake
-        .client()
-        .submit(argv(&["true"]), options)
-        .await
-        .unwrap();
+    let id = fake.client().add(argv(&["true"]), options).await.unwrap();
     assert_eq!(id, JobId::new(3));
 
     let received = received.lock().unwrap();
-    let [Request::Submit(submit)] = received.as_slice() else {
+    let [Request::Add(add)] = received.as_slice() else {
         panic!("{received:?}");
     };
-    assert_eq!(submit.cwd, cwd);
-    assert_eq!(submit.cpus.get(), 2);
-    assert_eq!(submit.label.as_deref(), Some("fit"));
-    assert_eq!(submit.session.as_deref(), Some("s"));
+    assert_eq!(add.cwd, cwd);
+    assert_eq!(add.cpus.get(), 2);
+    assert_eq!(add.label.as_deref(), Some("fit"));
+    assert_eq!(add.session.as_deref(), Some("s"));
     // The job gets the whole environment; the provenance keeps the allowlisted part.
-    assert_eq!(submit.env.len(), 2);
-    let provenance = submit.provenance.as_ref().expect("captured by default");
+    assert_eq!(add.env.len(), 2);
+    let provenance = add.provenance.as_ref().expect("captured by default");
     assert_eq!(provenance.env().len(), 1);
     assert_eq!(provenance.env()["PATH"], "/bin");
 }
@@ -168,17 +164,14 @@ async fn submit_sends_the_process_as_it_is_with_its_provenance() {
 #[tokio::test]
 async fn no_provenance_sends_none() {
     let fake = Fake::new();
-    let received = fake.serve(handshake(), Some(Response::Submitted { id: JobId::new(1) }));
-    let options = SubmitOptions::new().no_provenance();
-    fake.client()
-        .submit(argv(&["true"]), options)
-        .await
-        .unwrap();
+    let received = fake.serve(handshake(), Some(Response::Added { id: JobId::new(1) }));
+    let options = AddOptions::new().no_provenance();
+    fake.client().add(argv(&["true"]), options).await.unwrap();
     let received = received.lock().unwrap();
-    let [Request::Submit(submit)] = received.as_slice() else {
+    let [Request::Add(add)] = received.as_slice() else {
         panic!("{received:?}");
     };
-    assert_eq!(submit.provenance, None);
+    assert_eq!(add.provenance, None);
 }
 
 fn git(dir: &std::path::Path, args: &[&str]) {
@@ -194,24 +187,24 @@ fn git(dir: &std::path::Path, args: &[&str]) {
 #[tokio::test]
 async fn the_provenance_records_the_checkout_and_whether_it_is_dirty() {
     let fake = Fake::new();
-    let received = fake.serve(handshake(), Some(Response::Submitted { id: JobId::new(1) }));
+    let received = fake.serve(handshake(), Some(Response::Added { id: JobId::new(1) }));
     let repo = tempfile::tempdir().unwrap();
     git(repo.path(), &["init", "-q"]);
     std::fs::write(repo.path().join("a"), "one\n").unwrap();
     git(repo.path(), &["add", "a"]);
     git(repo.path(), &["commit", "-q", "-m", "first"]);
 
-    let options = || SubmitOptions::new().cwd(repo.path());
+    let options = || AddOptions::new().cwd(repo.path());
     let client = fake.client();
-    client.submit(argv(&["true"]), options()).await.unwrap();
+    client.add(argv(&["true"]), options()).await.unwrap();
     std::fs::write(repo.path().join("a"), "two\n").unwrap();
-    client.submit(argv(&["true"]), options()).await.unwrap();
+    client.add(argv(&["true"]), options()).await.unwrap();
 
     let received = received.lock().unwrap();
     let checkouts: Vec<_> = received
         .iter()
         .map(|request| match request {
-            Request::Submit(submit) => submit
+            Request::Add(add) => add
                 .provenance
                 .as_ref()
                 .and_then(|provenance| provenance.checkout_at_submission())

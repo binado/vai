@@ -4,9 +4,10 @@ use std::path::PathBuf;
 
 use serde_json::json;
 use vai_api::{
-    Argv, Argvs, ArrayJob, ArrayName, Cancel, Clean, Exit, GitRecord, Handshake, JobId, JobRecord,
-    JobState, LogRange, LogStream, Logs, ParseError, Process, Provenance, Request, RequestError,
-    Response, Resubmit, Rusage, Show, Shutdown, Status, Submit, SubmitArray, Target, Threads, Wait,
+    Add, AddArray, Argv, Argvs, ArrayJob, ArrayName, Cancel, Clean, Exit, GitRecord, Handshake,
+    JobId, JobRecord, JobState, LogRange, LogStream, Logs, ParseError, Process, Provenance,
+    Request, RequestError, Requeue, Response, Rusage, Show, Shutdown, Status, Target, Threads,
+    Wait,
 };
 
 fn argv(words: &[&str]) -> Argv {
@@ -165,37 +166,37 @@ fn work() -> PathBuf {
 }
 
 #[test]
-fn a_submit_round_trips_with_everything_the_client_captured() {
-    let request = Request::Submit(Submit {
+fn a_add_round_trips_with_everything_the_client_captured() {
+    let request = Request::Add(Add {
         env: BTreeMap::from([("PATH".to_owned(), "/bin".to_owned())]),
         cpus: NonZeroU32::new(4).unwrap(),
         threads: Threads::Off,
         label: Some("fit".to_owned()),
         session: Some("s1".to_owned()),
-        ..Submit::new(argv(&["python", "fit.py"]), work())
+        ..Add::new(argv(&["python", "fit.py"]), work())
     });
 
     let value = round_trip(&request);
 
-    assert_eq!(value["type"], "submit");
+    assert_eq!(value["type"], "add");
     assert_eq!(value["argv"], json!(["python", "fit.py"]));
     assert_eq!(value["cpus"], 4);
     assert_eq!(value["threads"], "off");
 }
 
 #[test]
-fn a_submit_without_optional_fields_gets_one_cpu_and_auto_threads() {
+fn a_add_without_optional_fields_gets_one_cpu_and_auto_threads() {
     let request: Request =
-        serde_json::from_value(json!({"type": "submit", "argv": ["true"], "cwd": "/"})).unwrap();
+        serde_json::from_value(json!({"type": "add", "argv": ["true"], "cwd": "/"})).unwrap();
     assert_eq!(
         request,
-        Request::Submit(Submit::new(argv(&["true"]), PathBuf::from("/")))
+        Request::Add(Add::new(argv(&["true"]), PathBuf::from("/")))
     );
 }
 
 #[test]
-fn a_array_submit_round_trips_and_makes_one_submit_per_argv() {
-    let array = SubmitArray {
+fn a_array_add_round_trips_and_makes_one_add_per_argv() {
+    let array = AddArray {
         name: "grid".parse().unwrap(),
         argvs: Argvs::new(vec![argv(&["a"]), argv(&["b", "c"])]).unwrap(),
         cwd: work(),
@@ -206,26 +207,26 @@ fn a_array_submit_round_trips_and_makes_one_submit_per_argv() {
         session: Some("s1".to_owned()),
         provenance: None,
     };
-    let request = Request::SubmitArray(array.clone());
+    let request = Request::AddArray(array.clone());
 
     let value = round_trip(&request);
 
-    assert_eq!(value["type"], "submit_array");
+    assert_eq!(value["type"], "add_array");
     assert_eq!(value["name"], "grid");
     assert_eq!(value["argvs"], json!([["a"], ["b", "c"]]));
-    let submits = array.submits();
-    assert_eq!(submits.len(), 2);
-    assert_eq!(submits[1].argv, argv(&["b", "c"]));
-    assert_eq!(submits[1].cpus.get(), 3);
-    assert_eq!(submits[1].label.as_deref(), Some("fit"));
-    assert_eq!(submits[1].session.as_deref(), Some("s1"));
+    let adds = array.adds();
+    assert_eq!(adds.len(), 2);
+    assert_eq!(adds[1].argv, argv(&["b", "c"]));
+    assert_eq!(adds[1].cpus.get(), 3);
+    assert_eq!(adds[1].label.as_deref(), Some("fit"));
+    assert_eq!(adds[1].session.as_deref(), Some("s1"));
 }
 
 #[test]
 fn an_empty_array_or_a_bad_name_is_rejected_when_read() {
     assert_eq!(Argvs::new(Vec::new()), Err(ParseError::EmptyArray));
     let base = json!({
-        "type": "submit_array", "name": "grid", "argvs": [["a"]],
+        "type": "add_array", "name": "grid", "argvs": [["a"]],
         "cwd": "/", "env": {}, "cpus": 1, "threads": "auto",
         "label": null, "session": null,
     });
@@ -246,9 +247,9 @@ fn an_empty_array_or_a_bad_name_is_rejected_when_read() {
 }
 
 #[test]
-fn a_submit_with_zero_cpus_or_no_program_is_rejected() {
+fn a_add_with_zero_cpus_or_no_program_is_rejected() {
     let base = json!({
-        "type": "submit", "argv": ["true"], "cwd": "/", "env": {},
+        "type": "add", "argv": ["true"], "cwd": "/", "env": {},
         "cpus": 1, "threads": "auto", "label": null, "session": null,
     });
     assert!(serde_json::from_value::<Request>(base.clone()).is_ok());
@@ -299,15 +300,15 @@ fn clean_round_trips_with_its_age_in_milliseconds() {
 }
 
 #[test]
-fn resubmit_show_logs_and_shutdown_round_trip() {
+fn requeue_show_logs_and_shutdown_round_trip() {
     let target = Target::Job(JobId::new(3));
 
-    let value = round_trip(&Request::Resubmit(Resubmit {
+    let value = round_trip(&Request::Requeue(Requeue {
         targets: vec![target.clone()],
         all_stale: false,
         env: BTreeMap::from([("PATH".to_owned(), "/bin".to_owned())]),
     }));
-    assert_eq!(value["type"], "resubmit");
+    assert_eq!(value["type"], "requeue");
     assert_eq!(value["targets"], json!(["3"]));
     assert_eq!(value["all_stale"], false);
 
@@ -331,17 +332,17 @@ fn resubmit_show_logs_and_shutdown_round_trip() {
 // Records and responses
 
 fn record() -> JobRecord {
-    let submit = Submit {
+    let add = Add {
         cpus: NonZeroU32::new(4).unwrap(),
         label: Some("big".to_owned()),
         session: Some("s1".to_owned()),
-        ..Submit::new(argv(&["sleep", "1"]), work())
+        ..Add::new(argv(&["sleep", "1"]), work())
     };
-    JobRecord::queued(JobId::new(5), &submit, 1_000)
+    JobRecord::queued(JobId::new(5), &add, 1_000)
 }
 
 #[test]
-fn a_record_starts_queued_with_what_was_submitted() {
+fn a_record_starts_queued_with_what_was_added() {
     let record = record();
     assert_eq!(record.state(), JobState::Queued);
     assert_eq!(record.cpus().get(), 4);
@@ -359,7 +360,7 @@ fn a_record_starts_queued_with_what_was_submitted() {
             "label": "big",
             "session": "s1",
             "state": "queued",
-            "submitted_ms": 1000,
+            "added_ms": 1000,
         })
     );
 }
@@ -433,16 +434,16 @@ fn response_round_trip(response: &Response) -> serde_json::Value {
 #[test]
 fn responses_round_trip() {
     let id = JobId::new(5);
-    let value = response_round_trip(&Response::Submitted { id });
-    assert_eq!(value, json!({"type": "submitted", "id": 5}));
+    let value = response_round_trip(&Response::Added { id });
+    assert_eq!(value, json!({"type": "added", "id": 5}));
 
-    let value = response_round_trip(&Response::ArraySubmitted {
+    let value = response_round_trip(&Response::ArrayAdded {
         array: "grid".parse().unwrap(),
         ids: vec![id, JobId::new(6)],
     });
     assert_eq!(
         value,
-        json!({"type": "array_submitted", "array": "grid", "ids": [5, 6]})
+        json!({"type": "array_added", "array": "grid", "ids": [5, 6]})
     );
     response_round_trip(&Response::Jobs {
         jobs: vec![record()],
@@ -461,7 +462,7 @@ fn responses_round_trip() {
     });
     assert_eq!(value["timed_out"], true);
     response_round_trip(&Response::Cancelled { ids: vec![id] });
-    response_round_trip(&Response::Resubmitted { ids: vec![id] });
+    response_round_trip(&Response::Requeued { ids: vec![id] });
     let value = response_round_trip(&Response::Cleaned { ids: vec![id] });
     assert_eq!(value["type"], "cleaned");
     response_round_trip(&Response::ShuttingDown);
@@ -588,13 +589,13 @@ fn provenance(checkout: GitRecord) -> Provenance {
 }
 
 #[test]
-fn provenance_round_trips_through_submit_and_the_record() {
+fn provenance_round_trips_through_add_and_the_record() {
     let dirty = provenance(GitRecord::dirty("abc123", "diff --git", true));
-    let submit = Submit {
+    let add = Add {
         provenance: Some(dirty.clone()),
-        ..Submit::new(argv(&["true"]), work())
+        ..Add::new(argv(&["true"]), work())
     };
-    let value = round_trip(&Request::Submit(submit.clone()));
+    let value = round_trip(&Request::Add(add.clone()));
     assert_eq!(
         value["provenance"]["env"],
         json!({"PATH": "/bin", "OMP_NUM_THREADS": "3"})
@@ -604,7 +605,7 @@ fn provenance_round_trips_through_submit_and_the_record() {
         json!({"commit": "abc123", "dirty": true, "diff": "diff --git", "truncated": true})
     );
 
-    let record = JobRecord::queued(JobId::new(1), &submit, 0);
+    let record = JobRecord::queued(JobId::new(1), &add, 0);
     assert_eq!(record.provenance(), Some(&dirty));
     let back: JobRecord = serde_json::from_value(serde_json::to_value(&record).unwrap()).unwrap();
     assert_eq!(back, record);
@@ -631,11 +632,11 @@ fn malformed_provenance_is_refused() {
 #[test]
 fn a_requeue_keeps_the_provenance_of_the_submission() {
     let dirty = provenance(GitRecord::clean("abc123"));
-    let submit = Submit {
+    let add = Add {
         provenance: Some(dirty.clone()),
-        ..Submit::new(argv(&["true"]), work())
+        ..Add::new(argv(&["true"]), work())
     };
-    let mut record = JobRecord::queued(JobId::new(1), &submit, 0);
+    let mut record = JobRecord::queued(JobId::new(1), &add, 0);
     record.mark_stale().unwrap();
     record.requeue().unwrap();
     assert_eq!(record.provenance(), Some(&dirty));

@@ -14,7 +14,7 @@ const KEYS: &[(&str, &str)] = &[
     ("l", "logs"),
     ("e", "stderr"),
     ("c", "cancel"),
-    ("r", "resubmit"),
+    ("r", "requeue"),
 ];
 
 /// Traffic-light colors: green for success, red for failure, yellow for

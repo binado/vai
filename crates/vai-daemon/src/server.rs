@@ -18,9 +18,8 @@ use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{Notify, watch};
 use tokio::task::JoinHandle;
 use vai_api::{
-    Cancel, Clean, Handshake, JobId, JobRecord, JobState, LogRange, LogStream, Logs, Process,
-    Request, RequestError, Response, Resubmit, Show, Shutdown, Status, Submit, SubmitArray, Target,
-    Wait,
+    Add, AddArray, Cancel, Clean, Handshake, JobId, JobRecord, JobState, LogRange, LogStream, Logs,
+    Process, Request, RequestError, Requeue, Response, Show, Shutdown, Status, Target, Wait,
 };
 
 use crate::environment::job_env;
@@ -326,7 +325,7 @@ fn lock(path: &Path) -> Result<Flock<File>, DaemonError> {
 }
 
 /// Whether a wait is over for a job in `state`: it is final, or stale and
-/// waiting for someone to resubmit it.
+/// waiting for someone to requeue it.
 fn settled(state: JobState) -> bool {
     state.is_final() || state == JobState::Stale
 }
@@ -591,15 +590,15 @@ impl Daemon {
 
     async fn handle(&self, request: Request) -> Response {
         let result = match request {
-            Request::Submit(submit) => self.submit(&submit, false),
-            Request::SubmitOversubscribed(submit) => self.submit(&submit, true),
-            Request::SubmitArray(array) => self.submit_array(&array),
+            Request::Add(add) => self.add(&add, false),
+            Request::AddOversubscribed(add) => self.add(&add, true),
+            Request::AddArray(array) => self.add_array(&array),
             Request::Status(status) => self.status(&status),
             Request::Show(show) => self.show(&show),
             Request::Logs(logs) => self.logs(&logs),
             Request::Wait(wait) => self.wait(&wait).await,
             Request::Cancel(cancel) => self.cancel(&cancel),
-            Request::Resubmit(resubmit) => self.resubmit(&resubmit),
+            Request::Requeue(requeue) => self.requeue(&requeue),
             Request::Clean(clean) => self.clean(&clean),
             Request::Shutdown(shutdown) => self.shutdown(&shutdown).await,
             _ => Err(RequestError::BadRequest {
@@ -609,9 +608,9 @@ impl Daemon {
         result.unwrap_or_else(Response::from)
     }
 
-    fn submit(&self, submit: &Submit, oversubscribe: bool) -> Result<Response, RequestError> {
+    fn add(&self, add: &Add, oversubscribe: bool) -> Result<Response, RequestError> {
         let mut shared = self.lock();
-        let id = shared.state.submit_job(submit, now_ms(), oversubscribe)?;
+        let id = shared.state.add_job(add, now_ms(), oversubscribe)?;
         let next = shared.state.next_id();
         // Nothing is promised to the client, or visible to the scheduler,
         // until the job is on disk.
@@ -628,14 +627,14 @@ impl Daemon {
         shared.notify(id);
         drop(shared);
         self.wake.notify_one();
-        Ok(Response::Submitted { id })
+        Ok(Response::Added { id })
     }
 
-    fn submit_array(&self, array: &SubmitArray) -> Result<Response, RequestError> {
+    fn add_array(&self, array: &AddArray) -> Result<Response, RequestError> {
         let mut shared = self.lock();
         let ids = shared
             .state
-            .submit_array(&array.name, &array.submits(), now_ms())?;
+            .add_array(&array.name, &array.adds(), now_ms())?;
         let stored = shared
             .store
             .set_next_id(shared.state.next_id())
@@ -656,7 +655,7 @@ impl Daemon {
         }
         drop(shared);
         self.wake.notify_one();
-        Ok(Response::ArraySubmitted {
+        Ok(Response::ArrayAdded {
             array: array.name.clone(),
             ids,
         })
@@ -745,9 +744,9 @@ impl Daemon {
         Ok(Response::Cancelled { ids })
     }
 
-    fn resubmit(&self, resubmit: &Resubmit) -> Result<Response, RequestError> {
+    fn requeue(&self, requeue: &Requeue) -> Result<Response, RequestError> {
         let mut shared = self.lock();
-        let ids = if resubmit.all_stale {
+        let ids = if requeue.all_stale {
             shared
                 .state
                 .jobs()
@@ -755,20 +754,20 @@ impl Daemon {
                 .map(|job| job.record().id())
                 .collect()
         } else {
-            shared.resolve(&resubmit.targets)?
+            shared.resolve(&requeue.targets)?
         };
         // Every job is checked before any is queued, so a refusal changes
         // nothing.
         for id in &ids {
-            shared.state.check_resubmit(*id)?;
+            shared.state.check_requeue(*id)?;
         }
         for id in &ids {
-            shared.state.resubmit(*id, resubmit.env.clone())?;
+            shared.state.requeue(*id, requeue.env.clone())?;
             shared.changed(*id);
         }
         drop(shared);
         self.wake.notify_one();
-        Ok(Response::Resubmitted { ids })
+        Ok(Response::Requeued { ids })
     }
 
     fn clean(&self, clean: &Clean) -> Result<Response, RequestError> {

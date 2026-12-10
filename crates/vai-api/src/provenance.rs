@@ -90,7 +90,7 @@ impl GitRecord {
     }
 }
 
-/// Where a job came from, captured by the client when it was submitted: the
+/// Where a job came from, captured by the client when it was added: the
 /// variables of its environment that are on an allowlist, and its checkout.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Provenance {
@@ -109,7 +109,7 @@ impl Provenance {
         }
     }
 
-    /// The checkout the job was submitted from.
+    /// The checkout the job was added from.
     #[must_use]
     pub fn with_checkout(mut self, checkout: GitRecord) -> Self {
         self.checkout_at_submission = Some(checkout);

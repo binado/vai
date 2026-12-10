@@ -5,12 +5,12 @@ use std::path::PathBuf;
 use super::{Error, provenance};
 use crate::{Provenance, Threads};
 
-/// What a job or array is submitted with, besides its command. Whatever is
-/// not set is taken from the calling process when the job is submitted:
+/// What a job or array is added with, besides its command. Whatever is
+/// not set is taken from the calling process when the job is added:
 /// its current directory and its environment, and the provenance captured
 /// from them.
 #[derive(Clone, Debug)]
-pub struct SubmitOptions {
+pub struct AddOptions {
     cwd: Option<PathBuf>,
     env: Option<BTreeMap<String, String>>,
     cpus: NonZeroU32,
@@ -20,7 +20,7 @@ pub struct SubmitOptions {
     provenance: bool,
 }
 
-impl Default for SubmitOptions {
+impl Default for AddOptions {
     /// One CPU, [`Threads::Auto`], no label or session, and provenance.
     fn default() -> Self {
         Self {
@@ -35,7 +35,7 @@ impl Default for SubmitOptions {
     }
 }
 
-impl SubmitOptions {
+impl AddOptions {
     /// The defaults.
     pub fn new() -> Self {
         Self::default()
@@ -76,7 +76,7 @@ impl SubmitOptions {
         self
     }
 
-    /// Submits under `session`, which `ps` can filter by.
+    /// Adds under `session`, which `ps` can filter by.
     #[must_use]
     pub fn session(mut self, session: impl Into<String>) -> Self {
         self.session = Some(session.into());
@@ -121,7 +121,7 @@ impl SubmitOptions {
     }
 }
 
-/// [`SubmitOptions`] with everything decided.
+/// [`AddOptions`] with everything decided.
 pub(super) struct Resolved {
     pub(super) cwd: PathBuf,
     pub(super) env: BTreeMap<String, String>,

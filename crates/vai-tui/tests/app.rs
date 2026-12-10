@@ -60,7 +60,7 @@ fn actions_apply_to_the_selected_job() {
     );
     assert_eq!(
         app.handle_key(key(KeyCode::Char('r'))),
-        Some(Action::Resubmit(id(2)))
+        Some(Action::Requeue(id(2)))
     );
 }
 
@@ -123,10 +123,10 @@ fn n_opens_a_prompt_that_swallows_other_keys() {
 }
 
 #[test]
-fn enter_submits_the_line_split_like_a_shell() {
+fn enter_adds_the_line_split_like_a_shell() {
     let mut app = app();
     let action = type_line(&mut app, "echo 'a b'  \"c\"");
-    let Some(Action::Submit(argv)) = action else {
+    let Some(Action::Add(argv)) = action else {
         panic!("{action:?}");
     };
     assert_eq!(argv.words(), ["echo", "a b", "c"]);

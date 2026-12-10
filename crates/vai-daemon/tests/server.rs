@@ -9,9 +9,9 @@ use tokio::net::UnixStream;
 use tokio::task::JoinHandle;
 use vai_api::Paths;
 use vai_api::{
-    Argv, Argvs, Cancel, Exit, Handshake, JobId, JobRecord, JobState, LogRange, LogStream, Logs,
-    Process, Request, RequestError, Response, Resubmit, Show, Shutdown, Status, Submit,
-    SubmitArray, Target, Threads, Wait,
+    Add, AddArray, Argv, Argvs, Cancel, Exit, Handshake, JobId, JobRecord, JobState, LogRange,
+    LogStream, Logs, Process, Request, RequestError, Requeue, Response, Show, Shutdown, Status,
+    Target, Threads, Wait,
 };
 use vai_daemon::{Config, DaemonError, Store, run};
 
@@ -70,33 +70,33 @@ impl Daemon {
             .1
     }
 
-    async fn submit(&self, cpus: u32, words: &[&str]) -> JobId {
+    async fn add(&self, cpus: u32, words: &[&str]) -> JobId {
         let words = words.iter().map(|word| (*word).to_owned()).collect();
-        let submit = Submit {
+        let add = Add {
             cpus: NonZeroU32::new(cpus).unwrap(),
             env: BTreeMap::from([("PATH".to_owned(), std::env::var("PATH").unwrap())]),
-            ..Submit::new(Argv::new(words).unwrap(), PathBuf::from("/"))
+            ..Add::new(Argv::new(words).unwrap(), PathBuf::from("/"))
         };
-        match self.request(Request::Submit(submit)).await {
-            Response::Submitted { id } => id,
-            other => panic!("not submitted: {other:?}"),
+        match self.request(Request::Add(add)).await {
+            Response::Added { id } => id,
+            other => panic!("not added: {other:?}"),
         }
     }
 
-    async fn submit_env(&self, cpus: u32, threads: Threads) -> JobId {
+    async fn add_env(&self, cpus: u32, threads: Threads) -> JobId {
         let argv = Argv::new(vec!["env".to_owned()]).unwrap();
-        let submit = Submit {
+        let add = Add {
             cpus: NonZeroU32::new(cpus).unwrap(),
             threads,
             env: BTreeMap::from([
                 ("PATH".to_owned(), std::env::var("PATH").unwrap()),
                 ("OMP_NUM_THREADS".to_owned(), "99".to_owned()),
             ]),
-            ..Submit::new(argv, PathBuf::from("/"))
+            ..Add::new(argv, PathBuf::from("/"))
         };
-        match self.request(Request::Submit(submit)).await {
-            Response::Submitted { id } => id,
-            other => panic!("not submitted: {other:?}"),
+        match self.request(Request::Add(add)).await {
+            Response::Added { id } => id,
+            other => panic!("not added: {other:?}"),
         }
     }
 
@@ -197,9 +197,7 @@ async fn the_handshake_comes_first_and_bad_lines_are_refused() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_job_runs_to_success_with_its_output_in_its_logs() {
     let daemon = start(2).await;
-    let id = daemon
-        .submit(1, &["sh", "-c", "echo out; echo err >&2"])
-        .await;
+    let id = daemon.add(1, &["sh", "-c", "echo out; echo err >&2"]).await;
 
     let (jobs, timed_out) = daemon.wait(&[id], None).await;
 
@@ -225,7 +223,7 @@ async fn a_job_records_its_peak_memory_and_cpu_time() {
     let daemon = start(1).await;
     // Sorting one 50 MB line holds it in memory and costs CPU time.
     let script = "head -c 50000000 /dev/zero | tr '\\0' a | sort >/dev/null";
-    let id = daemon.submit(1, &["sh", "-c", script]).await;
+    let id = daemon.add(1, &["sh", "-c", script]).await;
 
     let (jobs, _) = daemon.wait(&[id], None).await;
 
@@ -241,8 +239,8 @@ async fn a_job_records_its_peak_memory_and_cpu_time() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_failing_or_unstartable_job_fails() {
     let daemon = start(1).await;
-    let exits = daemon.submit(1, &["sh", "-c", "exit 3"]).await;
-    let missing = daemon.submit(1, &["/no/such/program"]).await;
+    let exits = daemon.add(1, &["sh", "-c", "exit 3"]).await;
+    let missing = daemon.add(1, &["/no/such/program"]).await;
 
     let (jobs, _) = daemon.wait(&[exits, missing], None).await;
 
@@ -267,8 +265,8 @@ async fn a_failing_or_unstartable_job_fails() {
 #[tokio::test(flavor = "multi_thread")]
 async fn jobs_share_the_cpu_budget() {
     let daemon = start(2).await;
-    let first = daemon.submit(2, &["sleep", "0.5"]).await;
-    let second = daemon.submit(2, &["true"]).await;
+    let first = daemon.add(2, &["sleep", "0.5"]).await;
+    let second = daemon.add(2, &["true"]).await;
     daemon.until_state(first, JobState::Running).await;
 
     let Response::Jobs { jobs } = daemon.request(Request::Status(Status::default())).await else {
@@ -285,11 +283,11 @@ async fn jobs_share_the_cpu_budget() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_job_larger_than_the_budget_or_an_unknown_job_is_refused() {
     let daemon = start(2).await;
-    let submit = Submit {
+    let add = Add {
         cpus: NonZeroU32::new(3).unwrap(),
-        ..Submit::new(Argv::new(vec!["true".to_owned()]).unwrap(), "/".into())
+        ..Add::new(Argv::new(vec!["true".to_owned()]).unwrap(), "/".into())
     };
-    let response = daemon.request(Request::Submit(submit)).await;
+    let response = daemon.request(Request::Add(add)).await;
     assert_eq!(
         response,
         RequestError::TooLarge {
@@ -316,7 +314,7 @@ async fn a_job_larger_than_the_budget_or_an_unknown_job_is_refused() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_wait_returns_current_states_when_it_times_out() {
     let daemon = start(1).await;
-    let id = daemon.submit(1, &["sleep", "5"]).await;
+    let id = daemon.add(1, &["sleep", "5"]).await;
 
     let (jobs, timed_out) = daemon.wait(&[id], Some(Duration::from_millis(100))).await;
 
@@ -330,8 +328,8 @@ async fn cancelling_kills_the_whole_process_group() {
     let daemon = start(2).await;
     let ready = daemon.dir.path().join("ready");
     let script = format!("sleep 30 & touch {}; sleep 30", ready.display());
-    let running = daemon.submit(1, &["sh", "-c", &script]).await;
-    let queued = daemon.submit(2, &["true"]).await;
+    let running = daemon.add(1, &["sh", "-c", &script]).await;
+    let queued = daemon.add(2, &["true"]).await;
     until("the background sleep", || ready.exists()).await;
     let pid = daemon.show(running).await.process().unwrap().pid();
     assert!(group_exists(pid));
@@ -366,7 +364,7 @@ async fn cancelling_kills_the_whole_process_group() {
 #[tokio::test(flavor = "multi_thread")]
 async fn tail_of_a_log_larger_than_one_chunk_returns_the_last_lines() {
     let daemon = start(1).await;
-    let id = daemon.submit(1, &["sh", "-c", "seq 1 5000"]).await;
+    let id = daemon.add(1, &["sh", "-c", "seq 1 5000"]).await;
     daemon.wait(&[id], None).await;
     let (text, _) = daemon
         .logs(Logs {
@@ -381,9 +379,7 @@ async fn tail_of_a_log_larger_than_one_chunk_returns_the_last_lines() {
 #[tokio::test(flavor = "multi_thread")]
 async fn logs_are_read_by_tail_or_offset() {
     let daemon = start(1).await;
-    let id = daemon
-        .submit(1, &["sh", "-c", "printf 'a\\nb\\nc\\n'"])
-        .await;
+    let id = daemon.add(1, &["sh", "-c", "printf 'a\\nb\\nc\\n'"]).await;
     daemon.wait(&[id], None).await;
     let logs = |range| Logs {
         range,
@@ -417,7 +413,7 @@ async fn a_cancelled_job_holds_its_cpus_until_its_whole_group_is_gone() {
     // the grace ends it.
     let ready = daemon.dir.path().join("ready");
     let script = stubborn(&ready);
-    let id = daemon.submit(1, &["sh", "-c", &script]).await;
+    let id = daemon.add(1, &["sh", "-c", &script]).await;
     until("the child to ignore SIGTERM", || ready.exists()).await;
     let pid = daemon.show(id).await.process().unwrap().pid();
     daemon
@@ -441,9 +437,9 @@ async fn a_forced_shutdown_starts_nothing_while_it_waits() {
     let daemon = start(2).await;
     let marker = daemon.dir.path().join("started");
     let ready = daemon.dir.path().join("ready");
-    let slow = daemon.submit(1, &["sh", "-c", &stubborn(&ready)]).await;
-    let quick = daemon.submit(1, &["sleep", "30"]).await;
-    let queued = daemon.submit(1, &["touch", marker.to_str().unwrap()]).await;
+    let slow = daemon.add(1, &["sh", "-c", &stubborn(&ready)]).await;
+    let quick = daemon.add(1, &["sleep", "30"]).await;
+    let queued = daemon.add(1, &["touch", marker.to_str().unwrap()]).await;
     daemon.until_state(slow, JobState::Running).await;
     daemon.until_state(quick, JobState::Running).await;
     until("the child to ignore SIGTERM", || ready.exists()).await;
@@ -457,7 +453,7 @@ async fn a_forced_shutdown_starts_nothing_while_it_waits() {
 #[tokio::test(flavor = "multi_thread")]
 async fn shutdown_is_refused_while_jobs_run_unless_forced() {
     let daemon = start(1).await;
-    let id = daemon.submit(1, &["sleep", "30"]).await;
+    let id = daemon.add(1, &["sleep", "30"]).await;
     daemon.until_state(id, JobState::Running).await;
 
     let response = daemon.request(Request::Shutdown(Shutdown::default())).await;
@@ -494,25 +490,25 @@ async fn a_restarted_daemon_orphans_live_jobs_and_stales_queued_ones() {
     leader.wait().unwrap();
     assert!(group_exists(pid));
     let argv = Argv::new(vec!["true".to_owned()]).unwrap();
-    let submit = Submit {
+    let add = Add {
         cpus: NonZeroU32::new(2).unwrap(),
-        ..Submit::new(argv, "/".into())
+        ..Add::new(argv, "/".into())
     };
-    let mut orphan = JobRecord::queued(JobId::new(1), &submit, 0);
+    let mut orphan = JobRecord::queued(JobId::new(1), &add, 0);
     orphan.mark_running().unwrap();
     orphan
         .record_spawn(1, Process::new(pid).unwrap(), BTreeMap::new())
         .unwrap();
     store.write(&orphan).unwrap();
     store
-        .write(&JobRecord::queued(JobId::new(2), &submit, 0))
+        .write(&JobRecord::queued(JobId::new(2), &add, 0))
         .unwrap();
     store.set_next_id(JobId::new(3)).unwrap();
 
     let daemon = start_in(dir, paths, 2).await;
     assert_eq!(daemon.show(JobId::new(1)).await.state(), JobState::Orphaned);
     assert_eq!(daemon.show(JobId::new(2)).await.state(), JobState::Stale);
-    let fresh = daemon.submit(1, &["true"]).await;
+    let fresh = daemon.add(1, &["true"]).await;
     assert_eq!(fresh, JobId::new(3));
     assert_eq!(daemon.show(fresh).await.state(), JobState::Queued);
 
@@ -523,23 +519,23 @@ async fn a_restarted_daemon_orphans_live_jobs_and_stales_queued_ones() {
     assert!(!group_exists(pid), "lost only once the whole group ended");
     assert_eq!(jobs[1].state(), JobState::Succeeded);
 
-    let resubmit = Resubmit {
+    let requeue = Requeue {
         all_stale: true,
-        ..Resubmit::default()
+        ..Requeue::default()
     };
-    let response = daemon.request(Request::Resubmit(resubmit)).await;
+    let response = daemon.request(Request::Requeue(requeue)).await;
     assert_eq!(
         response,
-        Response::Resubmitted {
+        Response::Requeued {
             ids: vec![JobId::new(2)]
         }
     );
     let (jobs, _) = daemon.wait(&[JobId::new(2)], None).await;
     assert_eq!(jobs[0].state(), JobState::Succeeded);
     let response = daemon
-        .request(Request::Resubmit(Resubmit {
+        .request(Request::Requeue(Requeue {
             targets: vec![Target::Job(fresh)],
-            ..Resubmit::default()
+            ..Requeue::default()
         }))
         .await;
     assert_eq!(
@@ -555,11 +551,11 @@ async fn a_restarted_daemon_orphans_live_jobs_and_stales_queued_ones() {
 
 fn stale_job(store: &Store, id: u64, cpus: u32) {
     let argv = Argv::new(vec!["true".to_owned()]).unwrap();
-    let submit = Submit {
+    let add = Add {
         cpus: NonZeroU32::new(cpus).unwrap(),
-        ..Submit::new(argv, "/".into())
+        ..Add::new(argv, "/".into())
     };
-    let mut record = JobRecord::queued(JobId::new(id), &submit, 0);
+    let mut record = JobRecord::queued(JobId::new(id), &add, 0);
     record.mark_stale().unwrap();
     store.write(&record).unwrap();
 }
@@ -575,12 +571,12 @@ async fn ids_are_not_reused_when_the_stored_next_id_is_behind() {
 
     let daemon = start_in(dir, paths, 1).await;
 
-    assert_eq!(daemon.submit(1, &["true"]).await, JobId::new(6));
+    assert_eq!(daemon.add(1, &["true"]).await, JobId::new(6));
     daemon.shut_down().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_resubmit_that_cannot_queue_every_job_queues_none() {
+async fn a_requeue_that_cannot_queue_every_job_queues_none() {
     let (dir, paths) = temp();
     let store = Store::open(paths.clone()).unwrap();
     stale_job(&store, 1, 1);
@@ -589,9 +585,9 @@ async fn a_resubmit_that_cannot_queue_every_job_queues_none() {
     let daemon = start_in(dir, paths, 1).await;
 
     let response = daemon
-        .request(Request::Resubmit(Resubmit {
+        .request(Request::Requeue(Requeue {
             all_stale: true,
-            ..Resubmit::default()
+            ..Requeue::default()
         }))
         .await;
 
@@ -626,12 +622,12 @@ async fn a_submission_that_cannot_be_stored_is_refused_and_never_runs() {
         marker.to_str().unwrap().to_owned(),
     ])
     .unwrap();
-    let submit = Submit {
+    let add = Add {
         env: BTreeMap::from([("PATH".to_owned(), std::env::var("PATH").unwrap())]),
-        ..Submit::new(argv, "/".into())
+        ..Add::new(argv, "/".into())
     };
 
-    let response = daemon.request(Request::Submit(submit)).await;
+    let response = daemon.request(Request::Add(add)).await;
 
     assert!(
         matches!(
@@ -653,10 +649,10 @@ async fn a_submission_that_cannot_be_stored_is_refused_and_never_runs() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_job_whose_record_cannot_be_written_before_it_starts_fails_without_running() {
     let daemon = start(1).await;
-    let blocker = daemon.submit(1, &["sleep", "30"]).await;
+    let blocker = daemon.add(1, &["sleep", "30"]).await;
     daemon.until_state(blocker, JobState::Running).await;
     let marker = daemon.dir.path().join("started");
-    let victim = daemon.submit(1, &["touch", marker.to_str().unwrap()]).await;
+    let victim = daemon.add(1, &["touch", marker.to_str().unwrap()]).await;
     // A directory where `meta.json` goes: it cannot be replaced by a file.
     let meta = daemon.paths.meta(victim);
     std::fs::remove_file(&meta).unwrap();
@@ -681,10 +677,10 @@ async fn a_job_whose_record_cannot_be_written_before_it_starts_fails_without_run
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_job_gets_the_variables_vai_sets_over_the_submitted_ones() {
+async fn a_job_gets_the_variables_vai_sets_over_the_added_ones() {
     let daemon = start(4).await;
-    let auto = daemon.submit_env(2, Threads::Auto).await;
-    let off = daemon.submit_env(2, Threads::Off).await;
+    let auto = daemon.add_env(2, Threads::Auto).await;
+    let off = daemon.add_env(2, Threads::Off).await;
     let (jobs, _) = daemon.wait(&[auto, off], None).await;
 
     for (job, omp) in jobs.iter().zip(["2", "99"]) {
@@ -710,8 +706,8 @@ async fn a_job_gets_the_variables_vai_sets_over_the_submitted_ones() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_queued_job_has_set_no_variables() {
     let daemon = start(1).await;
-    let running = daemon.submit(1, &["sleep", "30"]).await;
-    let queued = daemon.submit(1, &["true"]).await;
+    let running = daemon.add(1, &["sleep", "30"]).await;
+    let queued = daemon.add(1, &["true"]).await;
     let job = daemon.show(queued).await;
     assert_eq!(job.state(), JobState::Queued);
     assert!(job.env_set().is_empty());
@@ -733,7 +729,7 @@ async fn a_array_that_cannot_be_stored_leaves_nothing_on_disk() {
     std::fs::write(&blocker, "").unwrap();
     let array = |name: &str| {
         let argvs = vec![Argv::new(vec!["true".to_owned()]).unwrap(); 2];
-        Request::SubmitArray(SubmitArray {
+        Request::AddArray(AddArray {
             name: name.parse().unwrap(),
             argvs: Argvs::new(argvs).unwrap(),
             cwd: PathBuf::from("/"),
@@ -767,7 +763,7 @@ async fn a_array_that_cannot_be_stored_leaves_nothing_on_disk() {
     );
 
     std::fs::remove_file(&blocker).unwrap();
-    let Response::ArraySubmitted { ids, .. } = daemon.request(array("grid")).await else {
+    let Response::ArrayAdded { ids, .. } = daemon.request(array("grid")).await else {
         panic!("the retry was refused");
     };
     assert_eq!(ids, [JobId::new(3), JobId::new(4)], "ids are not reused");
@@ -823,7 +819,7 @@ async fn an_idle_daemon_exits_and_frees_its_socket_and_lock() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_daemon_with_a_running_job_does_not_exit_until_it_ends() {
     let daemon = start_idle(Duration::from_millis(100)).await;
-    let id = daemon.submit(1, &["sleep", "1"]).await;
+    let id = daemon.add(1, &["sleep", "1"]).await;
     daemon.until_state(id, JobState::Running).await;
     tokio::time::sleep(Duration::from_millis(400)).await;
     assert!(!daemon.task.is_finished(), "exited with a job running");
@@ -844,6 +840,6 @@ async fn a_daemon_with_a_connected_client_does_not_exit() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_daemon_exits_after_its_only_job_failed_to_start() {
     let daemon = start_idle(Duration::from_millis(100)).await;
-    daemon.submit(1, &["/no/such/program"]).await;
+    daemon.add(1, &["/no/such/program"]).await;
     assert!(exits_within(daemon.task, Duration::from_secs(10)).await);
 }

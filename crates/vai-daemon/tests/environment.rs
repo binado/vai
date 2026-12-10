@@ -1,16 +1,16 @@
 use std::num::NonZeroU32;
 
-use vai_api::{Argv, JobId, JobRecord, Submit, Threads};
+use vai_api::{Add, Argv, JobId, JobRecord, Threads};
 use vai_daemon::job_env;
 
 fn record(cpus: u32, threads: Threads) -> JobRecord {
     let argv = Argv::new(vec!["true".to_owned()]).unwrap();
-    let submit = Submit {
+    let add = Add {
         cpus: NonZeroU32::new(cpus).unwrap(),
         threads,
-        ..Submit::new(argv, "/".into())
+        ..Add::new(argv, "/".into())
     };
-    JobRecord::queued(JobId::new(7), &submit, 0)
+    JobRecord::queued(JobId::new(7), &add, 0)
 }
 
 const THREAD_VARS: [&str; 5] = [

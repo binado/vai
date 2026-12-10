@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use tempfile::TempDir;
 use vai_api::{
-    Argv, Argvs, ArrayName, Client, Error, JobId, JobRecord, JobState, LogRange, LogStream, Logs,
-    Paths, Status, SubmitOptions, Target,
+    AddOptions, Argv, Argvs, ArrayName, Client, Error, JobId, JobRecord, JobState, LogRange,
+    LogStream, Logs, Paths, Status, Target,
 };
 
 /// A state directory, and the daemon a client starts in it. Dropping it
@@ -60,9 +60,9 @@ async fn a_request_starts_the_daemon_and_a_job_runs_to_the_end() {
     assert!(!client.is_running().await.unwrap());
 
     let id = client
-        .submit(
+        .add(
             sh("echo hi; echo oops >&2"),
-            SubmitOptions::new().label("greet"),
+            AddOptions::new().label("greet"),
         )
         .await
         .unwrap();
@@ -94,17 +94,17 @@ async fn a_request_starts_the_daemon_and_a_job_runs_to_the_end() {
 }
 
 #[tokio::test]
-async fn an_array_is_submitted_and_waited_for_by_name() {
+async fn an_array_is_added_and_waited_for_by_name() {
     let home = Home::new();
     let client = home.client();
     let name: ArrayName = "grid".parse().unwrap();
     let argvs = Argvs::new(vec![argv(&["true"]), argv(&["false"]), argv(&["true"])]).unwrap();
 
     let ids = client
-        .submit_array(
+        .add_array(
             name.clone(),
             argvs.clone(),
-            SubmitOptions::new().no_provenance(),
+            AddOptions::new().no_provenance(),
         )
         .await
         .unwrap();
@@ -123,7 +123,7 @@ async fn an_array_is_submitted_and_waited_for_by_name() {
     );
     assert!(waited.jobs.iter().all(|job| job.provenance().is_none()));
 
-    let again = client.submit_array(name, argvs, SubmitOptions::new()).await;
+    let again = client.add_array(name, argvs, AddOptions::new()).await;
     assert!(matches!(again, Err(Error::Refused(_))), "{again:?}");
 }
 
@@ -132,7 +132,7 @@ async fn a_wait_can_time_out_and_a_job_can_be_cancelled() {
     let home = Home::new();
     let client = home.client();
     let id = client
-        .submit(argv(&["sleep", "60"]), SubmitOptions::new())
+        .add(argv(&["sleep", "60"]), AddOptions::new())
         .await
         .unwrap();
 
@@ -152,7 +152,7 @@ async fn finished_jobs_are_cleaned_and_then_unknown() {
     let home = Home::new();
     let client = home.client();
     let id = client
-        .submit(argv(&["true"]), SubmitOptions::new())
+        .add(argv(&["true"]), AddOptions::new())
         .await
         .unwrap();
     client.wait(vec![job(id)], Some(LONG)).await.unwrap();
@@ -167,7 +167,7 @@ async fn following_a_log_returns_the_output_as_it_is_written_until_the_job_ends(
     let home = Home::new();
     let client = home.client();
     let id = client
-        .submit(sh("echo one; sleep 0.5; echo two"), SubmitOptions::new())
+        .add(sh("echo one; sleep 0.5; echo two"), AddOptions::new())
         .await
         .unwrap();
 
@@ -186,7 +186,7 @@ async fn following_a_job_that_never_wrote_ends_with_it() {
     let home = Home::new();
     let client = home.client();
     let id = client
-        .submit(argv(&["true"]), SubmitOptions::new())
+        .add(argv(&["true"]), AddOptions::new())
         .await
         .unwrap();
     let mut follow = client.follow(Logs::new(job(id))).await.unwrap();
@@ -217,7 +217,7 @@ async fn a_daemon_with_running_jobs_is_stopped_only_when_forced() {
     let home = Home::new();
     let client = home.client();
     let id = client
-        .submit(argv(&["sleep", "60"]), SubmitOptions::new())
+        .add(argv(&["sleep", "60"]), AddOptions::new())
         .await
         .unwrap();
     client
@@ -234,7 +234,7 @@ async fn a_daemon_with_running_jobs_is_stopped_only_when_forced() {
 async fn a_missing_program_is_a_start_error() {
     let home = Home::new();
     let client = home.client().with_program("/nonexistent/vai");
-    let result = client.submit(argv(&["true"]), SubmitOptions::new()).await;
+    let result = client.add(argv(&["true"]), AddOptions::new()).await;
     assert!(matches!(result, Err(Error::StartDaemon(_))), "{result:?}");
 }
 
@@ -254,7 +254,7 @@ async fn following_from_an_offset_returns_the_files_bytes() {
     let home = Home::new();
     let client = home.client();
     let id = client
-        .submit(sh("printf 'ab\\377cd'"), SubmitOptions::new())
+        .add(sh("printf 'ab\\377cd'"), AddOptions::new())
         .await
         .unwrap();
     client.wait(vec![job(id)], Some(LONG)).await.unwrap();

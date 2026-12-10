@@ -4,24 +4,24 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use serde_json::json;
-use vai_api::{Argv, ArrayName, Exit, JobId, JobRecord, JobState, Process, Submit, Target};
+use vai_api::{Add, Argv, ArrayName, Exit, JobId, JobRecord, JobState, Process, Target};
 use vai_daemon::{Cancellation, End, Job, State, StateError, schedule};
 
 fn cpus(n: u32) -> NonZeroU32 {
     NonZeroU32::new(n).unwrap()
 }
 
-fn request(n: u32) -> Submit {
+fn request(n: u32) -> Add {
     let argv = Argv::new(vec!["true".to_owned()]).unwrap();
-    Submit {
+    Add {
         cpus: cpus(n),
         env: BTreeMap::from([("A".to_owned(), "1".to_owned())]),
-        ..Submit::new(argv, PathBuf::from("/"))
+        ..Add::new(argv, PathBuf::from("/"))
     }
 }
 
-fn submit(state: &mut State, n: u32) -> Result<JobId, StateError> {
-    state.submit(&request(n), 0)
+fn add(state: &mut State, n: u32) -> Result<JobId, StateError> {
+    state.add(&request(n), 0)
 }
 
 fn state(capacity: u32) -> State {
@@ -42,14 +42,14 @@ fn job_state(state: &State, id: JobId) -> JobState {
 #[test]
 fn ids_count_from_one() {
     let mut state = state(4);
-    assert_eq!(submit(&mut state, 1), Ok(JobId::new(1)));
-    assert_eq!(submit(&mut state, 1), Ok(JobId::new(2)));
+    assert_eq!(add(&mut state, 1), Ok(JobId::new(1)));
+    assert_eq!(add(&mut state, 1), Ok(JobId::new(2)));
 }
 
 #[test]
 fn a_job_that_fits_starts_and_reserves_its_cpus() {
     let mut state = state(4);
-    let id = submit(&mut state, 3).unwrap();
+    let id = add(&mut state, 3).unwrap();
 
     let starts = schedule(&mut state);
 
@@ -63,8 +63,8 @@ fn a_job_that_fits_starts_and_reserves_its_cpus() {
 #[test]
 fn a_job_that_does_not_fit_waits() {
     let mut state = state(4);
-    submit(&mut state, 4).unwrap();
-    let second = submit(&mut state, 4).unwrap();
+    add(&mut state, 4).unwrap();
+    let second = add(&mut state, 4).unwrap();
 
     assert_eq!(started(&mut state), [1]);
     assert_eq!(job_state(&state, second), JobState::Queued);
@@ -72,10 +72,10 @@ fn a_job_that_does_not_fit_waits() {
 }
 
 #[test]
-fn jobs_that_fit_start_in_submit_order() {
+fn jobs_that_fit_start_in_add_order() {
     let mut state = state(4);
     for _ in 0..6 {
-        submit(&mut state, 1).unwrap();
+        add(&mut state, 1).unwrap();
     }
     assert_eq!(started(&mut state), [1, 2, 3, 4]);
 }
@@ -83,9 +83,9 @@ fn jobs_that_fit_start_in_submit_order() {
 #[test]
 fn a_smaller_later_job_backfills_past_a_larger_waiting_one() {
     let mut state = state(4);
-    submit(&mut state, 3).unwrap();
-    submit(&mut state, 2).unwrap();
-    submit(&mut state, 1).unwrap();
+    add(&mut state, 3).unwrap();
+    add(&mut state, 2).unwrap();
+    add(&mut state, 1).unwrap();
 
     assert_eq!(started(&mut state), [1, 3]);
     assert_eq!(job_state(&state, JobId::new(2)), JobState::Queued);
@@ -94,8 +94,8 @@ fn a_smaller_later_job_backfills_past_a_larger_waiting_one() {
 #[test]
 fn finishing_a_job_frees_its_cpus_for_the_next_pass() {
     let mut state = state(4);
-    let first = submit(&mut state, 4).unwrap();
-    let second = submit(&mut state, 2).unwrap();
+    let first = add(&mut state, 4).unwrap();
+    let second = add(&mut state, 2).unwrap();
     assert_eq!(started(&mut state), [1]);
 
     state
@@ -119,7 +119,7 @@ fn every_end_is_final() {
 fn a_job_larger_than_the_budget_is_refused() {
     let mut state = state(4);
     assert_eq!(
-        submit(&mut state, 5),
+        add(&mut state, 5),
         Err(StateError::TooLarge {
             cpus: cpus(5),
             capacity: cpus(4)
@@ -138,7 +138,7 @@ fn a_job_larger_than_the_budget_is_refused() {
 #[test]
 fn only_a_job_holding_a_reservation_can_finish() {
     let mut state = state(4);
-    let queued = submit(&mut state, 1).unwrap();
+    let queued = add(&mut state, 1).unwrap();
     assert_eq!(
         state.finish(queued, End::Failed, None, None, 0),
         Err(StateError::NotRunning {
@@ -166,7 +166,7 @@ fn only_a_job_holding_a_reservation_can_finish() {
 #[test]
 fn a_queued_job_is_cancelled_at_once_and_never_starts() {
     let mut state = state(4);
-    let id = submit(&mut state, 1).unwrap();
+    let id = add(&mut state, 1).unwrap();
 
     assert_eq!(state.cancel(id, 5), Ok(Cancellation::Cancelled));
 
@@ -181,7 +181,7 @@ fn a_queued_job_is_cancelled_at_once_and_never_starts() {
 #[test]
 fn a_running_job_keeps_its_cpus_until_its_process_ends() {
     let mut state = state(4);
-    let id = submit(&mut state, 4).unwrap();
+    let id = add(&mut state, 4).unwrap();
     schedule(&mut state);
     let process = process(42);
     state.spawned(id, process, BTreeMap::new(), 3).unwrap();
@@ -210,7 +210,7 @@ fn cancelling_or_spawning_an_unknown_job_is_an_error() {
         state.cancel(missing, 0),
         Err(StateError::UnknownJob(missing))
     );
-    let id = submit(&mut state, 1).unwrap();
+    let id = add(&mut state, 1).unwrap();
     assert_eq!(
         state.spawned(id, process(1), BTreeMap::new(), 0),
         Err(StateError::NotRunning {
@@ -230,11 +230,11 @@ fn listing_puts_stale_jobs_first_and_filters_by_session() {
         (2, "b", JobState::Queued),
         (3, "a", JobState::Queued),
     ] {
-        let submit = Submit {
+        let add = Add {
             session: Some(session.to_owned()),
             ..request(1)
         };
-        records.push(record_in(JobId::new(id), &submit, job_state, None));
+        records.push(record_in(JobId::new(id), &add, job_state, None));
     }
     let (state, _) = State::restore(cpus(4), records, JobId::new(1), 0, |_| true);
 
@@ -247,7 +247,7 @@ fn listing_puts_stale_jobs_first_and_filters_by_session() {
 #[test]
 fn targets_resolve_to_known_jobs_only() {
     let mut state = state(4);
-    let id = submit(&mut state, 1).unwrap();
+    let id = add(&mut state, 1).unwrap();
     assert_eq!(state.resolve(&Target::Job(id)), Ok(vec![id]));
     for text in ["7", "grid", "grid.0"] {
         let target: Target = text.parse().unwrap();
@@ -305,7 +305,7 @@ fn a_fresh_job_waits_for_an_orphan_and_starts_once_it_is_lost() {
     let orphan = process(10);
     let records = [record(1, 4, JobState::Running, Some(orphan))];
     let (mut state, _) = State::restore(cpus(4), records, JobId::new(2), 0, |_| true);
-    let fresh = submit(&mut state, 4).unwrap();
+    let fresh = add(&mut state, 4).unwrap();
     assert_eq!(fresh, JobId::new(2));
 
     assert_eq!(schedule(&mut state).as_slice(), []);
@@ -322,7 +322,7 @@ fn orphans_over_a_smaller_budget_block_everything_until_they_end() {
     let records = [record(1, 8, JobState::Running, Some(process(10)))];
     let (mut state, _) = State::restore(cpus(4), records, JobId::new(2), 0, |_| true);
     assert_eq!(state.free_cpus(), 0);
-    submit(&mut state, 1).unwrap();
+    add(&mut state, 1).unwrap();
     assert_eq!(schedule(&mut state).as_slice(), []);
     state
         .finish(JobId::new(1), End::Lost, None, None, 1)
@@ -337,13 +337,13 @@ fn a_stale_job_is_queued_again_with_its_new_environment() {
     let id = JobId::new(1);
     let env = BTreeMap::from([("B".to_owned(), "2".to_owned())]);
 
-    state.resubmit(id, env.clone()).unwrap();
+    state.requeue(id, env.clone()).unwrap();
 
     assert_eq!(job_state(&state, id), JobState::Queued);
     assert_eq!(state.job(id).unwrap().env(), Some(&env));
     assert_eq!(started(&mut state), [1]);
     assert_eq!(
-        state.resubmit(id, env),
+        state.requeue(id, env),
         Err(StateError::NotStale {
             id,
             state: JobState::Running
@@ -352,11 +352,11 @@ fn a_stale_job_is_queued_again_with_its_new_environment() {
 }
 
 #[test]
-fn a_stale_job_larger_than_a_shrunk_budget_cannot_be_resubmitted() {
+fn a_stale_job_larger_than_a_shrunk_budget_cannot_be_requeued() {
     let records = [record(1, 8, JobState::Queued, None)];
     let (mut state, _) = State::restore(cpus(4), records, JobId::new(2), 0, |_| true);
     assert_eq!(
-        state.resubmit(JobId::new(1), BTreeMap::new()),
+        state.requeue(JobId::new(1), BTreeMap::new()),
         Err(StateError::TooLarge {
             cpus: cpus(8),
             capacity: cpus(4)
@@ -369,13 +369,8 @@ fn process(pid: u32) -> Process {
 }
 
 /// A record in any `job_state`, built as it would be read back from disk.
-fn record_in(
-    id: JobId,
-    submit: &Submit,
-    job_state: JobState,
-    process: Option<Process>,
-) -> JobRecord {
-    let mut value = serde_json::to_value(JobRecord::queued(id, submit, 0)).unwrap();
+fn record_in(id: JobId, add: &Add, job_state: JobState, process: Option<Process>) -> JobRecord {
+    let mut value = serde_json::to_value(JobRecord::queued(id, add, 0)).unwrap();
     value["state"] = json!(job_state.as_str());
     if let Some(process) = process {
         value["started_ms"] = json!(1);
@@ -421,28 +416,28 @@ fn ids_are_never_reused_even_when_the_stored_next_id_is_behind() {
 
     let (mut state, _) = State::restore(cpus(4), records, JobId::new(1), 0, |_| true);
 
-    assert_eq!(submit(&mut state, 1), Ok(JobId::new(6)));
+    assert_eq!(add(&mut state, 1), Ok(JobId::new(6)));
 }
 
 #[test]
 fn the_last_id_is_never_handed_out() {
     let (mut state, _) = State::restore(cpus(4), [], JobId::new(u64::MAX), 0, |_| true);
 
-    assert_eq!(submit(&mut state, 1), Err(StateError::IdsExhausted));
+    assert_eq!(add(&mut state, 1), Err(StateError::IdsExhausted));
     assert_eq!(state.jobs().count(), 0);
 }
 
 #[test]
-fn resubmitting_is_refused_before_anything_changes_when_a_job_no_longer_fits() {
+fn requeueting_is_refused_before_anything_changes_when_a_job_no_longer_fits() {
     let records = [
         record(1, 1, JobState::Stale, None),
         record(2, 8, JobState::Stale, None),
     ];
     let (state, _) = State::restore(cpus(4), records, JobId::new(3), 0, |_| true);
 
-    assert_eq!(state.check_resubmit(JobId::new(1)), Ok(()));
+    assert_eq!(state.check_requeue(JobId::new(1)), Ok(()));
     assert_eq!(
-        state.check_resubmit(JobId::new(2)),
+        state.check_requeue(JobId::new(2)),
         Err(StateError::TooLarge {
             cpus: cpus(8),
             capacity: cpus(4)
@@ -457,16 +452,16 @@ fn name(text: &str) -> ArrayName {
     text.parse().unwrap()
 }
 
-fn submit_array(state: &mut State, array: &str, jobs: usize) -> Vec<JobId> {
-    let submits = vec![request(1); jobs];
-    state.submit_array(&name(array), &submits, 0).unwrap()
+fn add_array(state: &mut State, array: &str, jobs: usize) -> Vec<JobId> {
+    let adds = vec![request(1); jobs];
+    state.add_array(&name(array), &adds, 0).unwrap()
 }
 
 #[test]
 fn array_jobs_are_scheduled_like_any_other_jobs() {
     let mut state = state(2);
-    submit_array(&mut state, "grid", 3);
-    let other = submit(&mut state, 1).unwrap();
+    add_array(&mut state, "grid", 3);
+    let other = add(&mut state, 1).unwrap();
 
     assert_eq!(started(&mut state), [1, 2]);
     assert_eq!(schedule(&mut state).as_slice(), []);
@@ -480,9 +475,9 @@ fn array_jobs_are_scheduled_like_any_other_jobs() {
 #[test]
 fn a_array_job_larger_than_the_budget_is_refused_and_nothing_is_queued() {
     let mut state = state(2);
-    let submits = [request(1), request(3)];
+    let adds = [request(1), request(3)];
     assert_eq!(
-        state.submit_array(&name("grid"), &submits, 0),
+        state.add_array(&name("grid"), &adds, 0),
         Err(StateError::TooLarge {
             cpus: cpus(3),
             capacity: cpus(2)
@@ -496,12 +491,12 @@ fn a_array_job_larger_than_the_budget_is_refused_and_nothing_is_queued() {
 fn a_array_needs_a_new_name_and_at_least_one_job() {
     let mut state = state(2);
     assert_eq!(
-        state.submit_array(&name("grid"), &[], 0),
+        state.add_array(&name("grid"), &[], 0),
         Err(StateError::EmptyArray)
     );
-    submit_array(&mut state, "grid", 1);
+    add_array(&mut state, "grid", 1);
     assert_eq!(
-        state.submit_array(&name("grid"), &[request(1)], 0),
+        state.add_array(&name("grid"), &[request(1)], 0),
         Err(StateError::ArrayExists(name("grid")))
     );
 }
@@ -509,8 +504,8 @@ fn a_array_needs_a_new_name_and_at_least_one_job() {
 #[test]
 fn array_targets_resolve_by_index_from_zero() {
     let mut state = state(4);
-    let ids = submit_array(&mut state, "grid", 3);
-    let single = submit(&mut state, 1).unwrap();
+    let ids = add_array(&mut state, "grid", 3);
+    let single = add(&mut state, 1).unwrap();
 
     let record = state.job(ids[1]).unwrap().record();
     assert_eq!(
@@ -555,8 +550,8 @@ fn restoring_rebuilds_a_array_from_its_jobs_records() {
 #[test]
 fn finished_jobs_are_forgotten_and_their_ids_are_not_reused() {
     let mut state = state(4);
-    let done = submit(&mut state, 1).unwrap();
-    let kept = submit(&mut state, 1).unwrap();
+    let done = add(&mut state, 1).unwrap();
+    let kept = add(&mut state, 1).unwrap();
     started(&mut state);
     state
         .finish(done, End::Succeeded, Some(Exit::Code(0)), None, 10)
@@ -567,15 +562,15 @@ fn finished_jobs_are_forgotten_and_their_ids_are_not_reused() {
 
     assert!(state.job(done).is_none());
     assert_eq!(job_state(&state, kept), JobState::Running);
-    assert_eq!(submit(&mut state, 1).unwrap().get(), 3);
+    assert_eq!(add(&mut state, 1).unwrap().get(), 3);
 }
 
 #[test]
 fn only_final_jobs_can_be_forgotten_and_a_refusal_forgets_nothing() {
     let mut state = state(1);
-    let running = submit(&mut state, 1).unwrap();
-    let queued = submit(&mut state, 1).unwrap();
-    let cancelled = submit(&mut state, 1).unwrap();
+    let running = add(&mut state, 1).unwrap();
+    let queued = add(&mut state, 1).unwrap();
+    let cancelled = add(&mut state, 1).unwrap();
     started(&mut state);
     state.cancel(cancelled, 5).unwrap();
 
@@ -622,8 +617,8 @@ fn stale_and_orphaned_jobs_are_not_finished() {
 #[test]
 fn older_than_compares_with_the_end_time() {
     let mut state = state(4);
-    let old = submit(&mut state, 1).unwrap();
-    let recent = submit(&mut state, 1).unwrap();
+    let old = add(&mut state, 1).unwrap();
+    let recent = add(&mut state, 1).unwrap();
     started(&mut state);
     state.finish(old, End::Failed, None, None, 1_000).unwrap();
     state
@@ -639,7 +634,7 @@ fn older_than_compares_with_the_end_time() {
 #[test]
 fn forgetting_the_last_job_of_a_array_forgets_the_array() {
     let mut state = state(4);
-    let ids = submit_array(&mut state, "grid", 2);
+    let ids = add_array(&mut state, "grid", 2);
     started(&mut state);
     for id in &ids {
         state

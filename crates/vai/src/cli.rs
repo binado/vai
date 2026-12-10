@@ -27,9 +27,11 @@ pub enum Command {
     /// Run commands read as JSON Lines, one argv array per line, and wait for them.
     Run(RunArgs),
     /// Queue a job with the daemon.
-    Submit(jobs::Submit),
+    #[command(alias = "submit")]
+    Add(jobs::Add),
     /// Queue stale jobs again, capturing the environment anew.
-    Resubmit(jobs::Resubmit),
+    #[command(alias = "resubmit")]
+    Requeue(jobs::Requeue),
     /// List jobs.
     Ps(jobs::Ps),
     /// Show a job's record.
@@ -90,7 +92,7 @@ impl RunArgs {
 pub mod jobs {
     use super::{Args, ArrayName, Duration, NonZeroU32, PathBuf, Subcommand, Target, Threads};
 
-    /// What a job asks of the daemon, for `vai submit` and `vai run`.
+    /// What a job asks of the daemon, for `vai add` and `vai run`.
     #[derive(Debug, Args)]
     pub struct Settings {
         /// CPUs each job reserves from the shared budget.
@@ -105,14 +107,14 @@ pub mod jobs {
         #[arg(long, value_name = "L")]
         pub label: Option<String>,
 
-        /// The session that submits the job.
+        /// The session that adds the job.
         #[arg(long, value_name = "ID", env = "VAI_SESSION")]
         pub session: Option<String>,
     }
 
-    /// Arguments of `vai submit`.
+    /// Arguments of `vai add`.
     #[derive(Debug, Args)]
-    pub struct Submit {
+    pub struct Add {
         #[command(flatten)]
         pub settings: Settings,
 
@@ -124,7 +126,7 @@ pub mod jobs {
         #[arg(long)]
         pub json: bool,
 
-        /// Submit every line of standard input as one job of this array.
+        /// Add every line of standard input as one job of this array.
         #[arg(long, value_name = "NAME")]
         pub array: Option<ArrayName>,
 
@@ -138,9 +140,9 @@ pub mod jobs {
         pub argv: Vec<String>,
     }
 
-    /// Arguments of `vai resubmit`.
+    /// Arguments of `vai requeue`.
     #[derive(Debug, Args)]
-    pub struct Resubmit {
+    pub struct Requeue {
         /// Jobs or arrays: `<id>`, `<array>.<index>` or `<array>`.
         #[arg(value_name = "TARGET", required_unless_present = "stale")]
         pub targets: Vec<Target>,

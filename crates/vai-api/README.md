@@ -8,17 +8,17 @@ tokio. The `vai` CLI and `vai mcp` are thin layers over it, and so can be your o
 program.
 
 ```rust,ignore
-use vai_api::{Argv, Client, SubmitOptions, Target};
+use vai_api::{Argv, Client, AddOptions, Target};
 
 let client = Client::from_env()?;                       // the daemon of this user
 let argv = Argv::new(vec!["python".into(), "fit.py".into()])?;
-let id = client.submit(argv, SubmitOptions::new().label("fit")).await?;
+let id = client.add(argv, AddOptions::new().label("fit")).await?;
 let waited = client.wait(vec![Target::Job(id)], None).await?;
 ```
 
 Every request starts the daemon if none listens, by running `vai daemon --detach`
-(`Client::with_program` says which `vai`). `submit` records provenance (the git
-checkout and an allowlist of the environment) unless `SubmitOptions::no_provenance`.
+(`Client::with_program` says which `vai`). `add` records provenance (the git
+checkout and an allowlist of the environment) unless `AddOptions::no_provenance`.
 Without the `client` feature the crate does no I/O and has no async runtime.
 
 ## License
