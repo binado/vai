@@ -60,6 +60,7 @@ pub struct Chunk {
 pub struct Client {
     paths: Paths,
     launch: Launch,
+    exit_when_idle: Option<Duration>,
 }
 
 /// What a client runs to start the daemon.
@@ -78,6 +79,7 @@ impl Client {
         Self {
             paths,
             launch: Launch::Program(PathBuf::from("vai")),
+            exit_when_idle: None,
         }
     }
 
@@ -103,6 +105,15 @@ impl Client {
     #[must_use]
     pub fn with_current_exe(mut self) -> Self {
         self.launch = Launch::CurrentExe;
+        self
+    }
+
+    /// Makes a daemon this client starts exit once it has been idle for
+    /// `after`: nothing queued or running, and no client connected. By default
+    /// a daemon runs until it is stopped.
+    #[must_use]
+    pub fn with_exit_when_idle(mut self, after: Duration) -> Self {
+        self.exit_when_idle = Some(after);
         self
     }
 
@@ -193,12 +204,20 @@ impl Client {
                 if let Some(cpus) = cpus {
                     command.args(["--cpus", &cpus.to_string()]);
                 }
+                if let Some(after) = self.exit_when_idle {
+                    command.arg("--exit-when-idle");
+                    command.arg(format!("{}ms", after.as_millis()));
+                }
                 command
             }
             Launch::CurrentExe => {
                 let mut command =
                     Command::new(std::env::current_exe().map_err(Error::StartDaemon)?);
-                DaemonMode::new(self.paths.root(), cpus).apply(&mut command);
+                let mut mode = DaemonMode::new(self.paths.root(), cpus);
+                if let Some(after) = self.exit_when_idle {
+                    mode = mode.with_exit_when_idle(after);
+                }
+                mode.apply(&mut command);
                 command
             }
         };
