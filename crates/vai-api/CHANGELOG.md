@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.2](https://github.com/binado/vai/compare/vai-api-v0.3.1...vai-api-v0.3.2) - 2026-12-10
+
+### Added
+
+- let the daemon exit when its queue is idle ([#93](https://github.com/binado/vai/pull/93))
+- allow single jobs to oversubscribe the CPU budget ([#88](https://github.com/binado/vai/pull/88))
+
+### Other
+
+- enable clippy pedantic lints ([#91](https://github.com/binado/vai/pull/91))
+- move lint configuration to workspace.lints ([#90](https://github.com/binado/vai/pull/90))
+
 ## [0.3.1](https://github.com/binado/vai/compare/vai-api-v0.3.0...vai-api-v0.3.1) - 2026-12-06
 
 ### Added
