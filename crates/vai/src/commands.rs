@@ -277,11 +277,13 @@ pub fn serve_daemon(args: &jobs::Daemon) -> Result<Exit, Error> {
         None => client()?.paths().clone(),
     };
     let cpus = args.cpus.unwrap_or_else(Config::physical_cpus);
-    let config = if args.detach {
-        Config::new(cpus).detached()
-    } else {
-        Config::new(cpus)
-    };
+    let mut config = Config::new(cpus);
+    if args.detach {
+        config = config.detached();
+    }
+    if let Some(after) = args.exit_when_idle {
+        config = config.exit_when_idle(after);
+    }
     match serve(paths, config) {
         // A client raced another one to start the daemon and lost.
         Err(DaemonError::AlreadyRunning) if args.detach => Ok(Exit::Success),
@@ -291,7 +293,10 @@ pub fn serve_daemon(args: &jobs::Daemon) -> Result<Exit, Error> {
 
 /// `vai daemon <action>`.
 pub async fn daemon(action: &jobs::DaemonAction, args: &jobs::Daemon) -> Result<Exit, Error> {
-    let client = client()?;
+    let mut client = client()?;
+    if let Some(after) = args.exit_when_idle {
+        client = client.with_exit_when_idle(after);
+    }
     match action {
         jobs::DaemonAction::Start => {
             if !client.start_daemon(args.cpus).await? {

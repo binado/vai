@@ -28,7 +28,10 @@ pub fn run_if_daemon_mode() -> Option<ExitCode> {
         }
     };
     let cpus = mode.cpus().unwrap_or_else(Config::physical_cpus);
-    let config = Config::new(cpus).detached();
+    let mut config = Config::new(cpus).detached();
+    if let Some(after) = mode.exit_when_idle() {
+        config = config.exit_when_idle(after);
+    }
     Some(
         match serve(Paths::new(mode.state_dir().to_path_buf()), config) {
             // A client raced another one to start the daemon and lost.

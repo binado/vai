@@ -245,6 +245,11 @@ pub mod jobs {
         #[arg(long, value_name = "N", env = "VAI_CPUS", global = true)]
         pub cpus: Option<NonZeroU32>,
 
+        /// Exit once no job is queued or running and no client is connected for
+        /// this long: `500ms`, `90s`, `10m`. By default the daemon never exits on its own.
+        #[arg(long, value_name = "DURATION", env = "VAI_DAEMON_EXIT_WHEN_IDLE", value_parser = super::duration)]
+        pub exit_when_idle: Option<Duration>,
+
         /// Leave the terminal's session first; used when a client starts the daemon.
         #[arg(long, hide = true)]
         pub detach: bool,
@@ -273,22 +278,6 @@ pub mod jobs {
     }
 }
 
-/// Parses `<number><unit>` with unit `s`, `m`, `h` or `d`, or plain seconds.
 fn duration(text: &str) -> Result<Duration, String> {
-    let invalid = || format!("`{text}` is not a duration such as `90s`, `10m` or `2h` or `30d`");
-    let (number, scale) = match text.as_bytes().last() {
-        Some(b's') => (&text[..text.len() - 1], 1),
-        Some(b'm') => (&text[..text.len() - 1], 60),
-        Some(b'h') => (&text[..text.len() - 1], 3600),
-        Some(b'd') => (&text[..text.len() - 1], 86400),
-        _ => (text, 1),
-    };
-    if number.is_empty() || !number.bytes().all(|byte| byte.is_ascii_digit()) {
-        return Err(invalid());
-    }
-    let seconds: u64 = number.parse().map_err(|_| invalid())?;
-    seconds
-        .checked_mul(scale)
-        .map(Duration::from_secs)
-        .ok_or_else(invalid)
+    vai_api::parse_duration(text)
 }

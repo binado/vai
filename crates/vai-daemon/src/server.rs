@@ -37,6 +37,7 @@ pub struct Config {
     detach: bool,
     grace: Duration,
     group_probe: Option<Duration>,
+    exit_when_idle: Option<Duration>,
 }
 
 impl Config {
@@ -47,6 +48,7 @@ impl Config {
             detach: false,
             grace: GRACE,
             group_probe: None,
+            exit_when_idle: None,
         }
     }
 
@@ -77,6 +79,15 @@ impl Config {
     #[must_use]
     pub fn with_group_probe(mut self, every: Duration) -> Self {
         self.group_probe = Some(every);
+        self
+    }
+
+    /// Exits once nothing is queued, running or orphaned and no client is
+    /// connected, for `after`. Finished records stay in the state directory.
+    /// By default the daemon never exits on its own.
+    #[must_use]
+    pub fn exit_when_idle(mut self, after: Duration) -> Self {
+        self.exit_when_idle = Some(after);
         self
     }
 }
@@ -202,8 +213,10 @@ pub async fn run(paths: Paths, config: Config) -> Result<(), DaemonError> {
             watches: HashMap::new(),
             cancelling: BTreeSet::new(),
             closing: false,
+            connections: 0,
         }),
         wake: Notify::new(),
+        activity: Notify::new(),
         stop,
         config,
     });
@@ -222,6 +235,7 @@ pub async fn run(paths: Paths, config: Config) -> Result<(), DaemonError> {
         daemon.clone().accept(listener),
         daemon.clone().schedule(),
         daemon.clone().signals(),
+        daemon.clone().idle(),
     );
     let _ = std::fs::remove_file(&socket);
     result.map(|_| ())
@@ -328,6 +342,9 @@ fn now_ms() -> u64 {
 struct Daemon {
     shared: Mutex<Shared>,
     wake: Notify,
+    /// Signalled when a client connects or leaves or a job ends, for the
+    /// idle timer.
+    activity: Notify,
     stop: watch::Sender<bool>,
     config: Config,
 }
@@ -339,11 +356,26 @@ struct Shared {
     store: Store,
     watches: HashMap<JobId, watch::Sender<JobState>>,
     cancelling: BTreeSet<JobId>,
-    /// Set by a shutdown: nothing starts any more.
+    /// Set by a shutdown or by going idle: nothing starts and no client is
+    /// accepted any more.
     closing: bool,
+    /// Clients connected now.
+    connections: usize,
 }
 
 impl Shared {
+    /// Whether no job is queued, running or orphaned and no client is
+    /// connected.
+    fn idle(&self) -> bool {
+        self.connections == 0
+            && self.state.jobs().all(|job| {
+                !matches!(
+                    job.state(),
+                    JobState::Queued | JobState::Running | JobState::Orphaned
+                )
+            })
+    }
+
     /// Writes job `id`'s record.
     fn persist(&self, id: JobId) -> Result<(), StoreError> {
         match self.state.job(id) {
@@ -505,6 +537,17 @@ impl Daemon {
             tokio::select! {
                 accepted = listener.accept() => match accepted {
                     Ok((stream, _)) => {
+                        {
+                            // Under the lock the idle timer takes to close,
+                            // so a client is either counted before it
+                            // closes or dropped before the handshake, which
+                            // makes the client start a new daemon.
+                            let mut shared = self.lock();
+                            if shared.closing {
+                                continue;
+                            }
+                            shared.connections += 1;
+                        }
                         spawn_watched("a client connection".to_owned(), self.clone().client(stream));
                     }
                     Err(error) => eprintln!("vai: accepting a client: {error}"),
@@ -515,9 +558,11 @@ impl Daemon {
     }
 
     async fn client(self: Arc<Self>, stream: UnixStream) {
-        if let Err(error) = self.converse(stream).await {
+        if let Err(error) = self.clone().converse(stream).await {
             eprintln!("vai: a client: {error}");
         }
+        self.lock().connections -= 1;
+        self.activity.notify_one();
     }
 
     async fn converse(self: Arc<Self>, stream: UnixStream) -> io::Result<()> {
@@ -801,6 +846,8 @@ impl Daemon {
             }
             if failed {
                 self.wake.notify_one();
+                // A job that failed to start has no supervisor to say it ended.
+                self.activity.notify_one();
             }
         }
     }
@@ -870,6 +917,7 @@ impl Daemon {
         };
         self.lock().end(id, end, exit, rusage);
         self.wake.notify_one();
+        self.activity.notify_one();
     }
 
     async fn orphan(self: Arc<Self>, id: JobId, process: Process) {
@@ -877,6 +925,36 @@ impl Daemon {
         process::until_group_gone(process.pid(), every).await;
         self.lock().end(id, End::Lost, None, None);
         self.wake.notify_one();
+        self.activity.notify_one();
+    }
+
+    /// Stops the daemon once it has been idle for the configured time.
+    async fn idle(self: Arc<Self>) -> Result<(), DaemonError> {
+        let Some(after) = self.config.exit_when_idle else {
+            return Ok(());
+        };
+        loop {
+            if self.lock().idle() {
+                tokio::select! {
+                    () = tokio::time::sleep(after) => {
+                        let mut shared = self.lock();
+                        if shared.idle() {
+                            shared.closing = true;
+                            eprintln!("vai: idle; stopping");
+                            self.stop.send_replace(true);
+                            return Ok(());
+                        }
+                    }
+                    () = self.activity.notified() => {}
+                    () = self.stopped() => return Ok(()),
+                }
+            } else {
+                tokio::select! {
+                    () = self.activity.notified() => {}
+                    () = self.stopped() => return Ok(()),
+                }
+            }
+        }
     }
 
     async fn signals(self: Arc<Self>) -> Result<(), DaemonError> {

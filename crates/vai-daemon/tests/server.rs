@@ -778,3 +778,72 @@ async fn a_array_that_cannot_be_stored_leaves_nothing_on_disk() {
         .unwrap();
     assert_eq!(scan.records().len(), 2, "only the retry's jobs exist");
 }
+
+async fn start_idle(after: Duration) -> Daemon {
+    let (dir, paths) = temp();
+    let task = tokio::spawn(run(paths.clone(), config(1).exit_when_idle(after)));
+    for _ in 0..200 {
+        if UnixStream::connect(paths.socket()).await.is_ok() {
+            return Daemon { dir, paths, task };
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("the daemon did not start: {:?}", task.await);
+}
+
+async fn exits_within(task: JoinHandle<Result<(), DaemonError>>, limit: Duration) -> bool {
+    match tokio::time::timeout(limit, task).await {
+        Ok(result) => {
+            result.unwrap().unwrap();
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_idle_daemon_exits_and_frees_its_socket_and_lock() {
+    let daemon = start_idle(Duration::from_millis(100)).await;
+    let paths = daemon.paths.clone();
+    // The probe connection above closes, then the grace period runs.
+    assert!(exits_within(daemon.task, Duration::from_secs(10)).await);
+    assert!(!paths.socket().exists());
+    // Its lock is free: another daemon can take over the state directory.
+    let next = tokio::spawn(run(paths.clone(), config(1)));
+    for _ in 0..200 {
+        if UnixStream::connect(paths.socket()).await.is_ok() {
+            next.abort();
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("no new daemon: {:?}", next.await);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_daemon_with_a_running_job_does_not_exit_until_it_ends() {
+    let daemon = start_idle(Duration::from_millis(100)).await;
+    let id = daemon.submit(1, &["sleep", "1"]).await;
+    daemon.until_state(id, JobState::Running).await;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(!daemon.task.is_finished(), "exited with a job running");
+    daemon.until_state(id, JobState::Succeeded).await;
+    assert!(exits_within(daemon.task, Duration::from_secs(10)).await);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_daemon_with_a_connected_client_does_not_exit() {
+    let daemon = start_idle(Duration::from_millis(100)).await;
+    let stream = UnixStream::connect(daemon.paths.socket()).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(!daemon.task.is_finished(), "exited with a client connected");
+    drop(stream);
+    assert!(exits_within(daemon.task, Duration::from_secs(10)).await);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_daemon_exits_after_its_only_job_failed_to_start() {
+    let daemon = start_idle(Duration::from_millis(100)).await;
+    daemon.submit(1, &["/no/such/program"]).await;
+    assert!(exits_within(daemon.task, Duration::from_secs(10)).await);
+}
