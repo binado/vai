@@ -48,7 +48,7 @@ pub async fn run(args: &RunArgs) -> Result<Exit, Error> {
     let name = array_name();
     install_signal_handler();
     client
-        .submit_array(name.clone(), Argvs::new(argvs)?, options(&args.settings))
+        .add_array(name.clone(), Argvs::new(argvs)?, options(&args.settings))
         .await?;
     let target = Target::Array(name);
 

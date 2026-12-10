@@ -28,7 +28,7 @@ const EXTRA_ALLOWED: &str = "VAI_ENV_ALLOW";
 /// The most of `git diff HEAD` that is kept.
 const DIFF_CAP: usize = 1024 * 1024;
 
-/// The provenance of a job submitted from `cwd` with `env`.
+/// The provenance of a job added from `cwd` with `env`.
 pub(crate) fn capture(cwd: &Path, env: &BTreeMap<String, String>) -> Provenance {
     let provenance = Provenance::new(environment(env));
     match checkout(cwd, DIFF_CAP) {

@@ -9,15 +9,15 @@ modules are private.
   positional (`None` or `-` is `Input::Stdin`). `cli::jobs` holds the daemon
   subcommands' arguments, parsed with `vai-api`'s `FromStr` types (`Target`,
   `ArrayName`, `Threads`) and the private `duration` parser; `jobs::Settings` (cpus,
-  threads, label, session) is flattened into both `submit` and `run`.
+  threads, label, session) is flattened into both `add` and `run`.
   `daemon --cpus` reads `VAI_CPUS`; the hidden `--detach` is what a client passes
   when it starts the daemon.
 - **`commands`** — one function per daemon subcommand, each a few lines over
   `vai_api::Client` (built by `client()`, which gives it this binary as the program that
   starts the daemon) followed by formatting. `options` turns `jobs::Settings` into
-  `SubmitOptions` and warns about environment variables that are not UTF-8 (the library
-  leaves them out). `submit --array` reads stdin with `input::parse`, so a bad line or
-  empty input submits nothing. `logs --follow` is `Client::follow`. `daemon` without an
+  `AddOptions` and warns about environment variables that are not UTF-8 (the library
+  leaves them out). `add --array` reads stdin with `input::parse`, so a bad line or
+  empty input adds nothing. `logs --follow` is `Client::follow`. `daemon` without an
   action runs `vai_daemon::serve` before any runtime exists (it builds its own); the other
   actions are `Client::start_daemon` / `stop_daemon` / `is_running`, and `restart`
   uses `signal_stop`, which works whatever protocol the old daemon speaks. The hidden
@@ -25,7 +25,7 @@ modules are private.
   client's `Paths`. `tui` is `vai_tui::run` over `client()`; its io errors are `Error::Tui`.
 - **`mcp`** — `vai mcp`: a server on the official `rmcp` SDK over stdio (`#[tool_router]`,
   one tool per daemon request), on the runtime `main` builds. It creates a session id
-  (`mcp-<ms hex>-<pid>`), tags every submit with it and filters `status` by it.
+  (`mcp-<ms hex>-<pid>`), tags every add with it and filters `status` by it.
   `wait` caps its timeout. Targets arrive as strings and are parsed with `vai-api`.
   Bad arguments and daemon refusals are both `isError` results (rmcp reports malformed
   arguments that way); our own checks (`cpus`, targets, `tail` with `offset`) are
@@ -54,7 +54,7 @@ modules are private.
 
 ```text
 vai run [INPUT] [--cpus N] [--threads auto|N|off] [--label L] [--session ID]
-vai submit | resubmit | ps | show | logs | wait | cancel | clean | daemon   # see README.md
+vai add | requeue | ps | show | logs | wait | cancel | clean | daemon   # see README.md
 vai mcp
 vai tui
 ```
@@ -86,7 +86,7 @@ JSON Lines on stdin or from a tempfile, covering the input contract and its erro
 argv boundaries, output order, exit statuses, the shared budget, the array `run`
 leaves behind, interrupts, and usage errors.
 
-`tests/client.rs` tests `vai_api::Client` against a real daemon it starts with this binary (submit, wait, logs, follow, cancel, clean, start and stop); the fake-daemon tests are in `vai-api`.
+`tests/client.rs` tests `vai_api::Client` against a real daemon it starts with this binary (add, wait, logs, follow, cancel, clean, start and stop); the fake-daemon tests are in `vai-api`.
 
 `tests/mcp.rs` spawns `vai mcp` with its own `XDG_STATE_HOME` and speaks JSON-RPC over its pipes, several sessions against one daemon.
 

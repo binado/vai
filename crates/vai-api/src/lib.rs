@@ -27,7 +27,7 @@ mod threads;
 
 pub use argv::{Argv, Argvs};
 #[cfg(feature = "client")]
-pub use client::{Chunk, Client, DaemonMode, Error, Follow, SubmitOptions, Waited};
+pub use client::{AddOptions, Chunk, Client, DaemonMode, Error, Follow, Waited};
 pub use duration::parse_duration;
 pub use error::ParseError;
 pub use handshake::{Handshake, PROTOCOL_VERSION, VersionMismatch};
@@ -37,8 +37,8 @@ pub use paths::{Paths, PathsError};
 pub use provenance::{GitRecord, Provenance};
 pub use record::{Exit, JobRecord, Process, Rusage, TransitionError};
 pub use request::{
-    Cancel, Clean, LogRange, LogStream, Logs, Request, Resubmit, Show, Shutdown, Status, Submit,
-    SubmitArray, Wait,
+    Add, AddArray, Cancel, Clean, LogRange, LogStream, Logs, Request, Requeue, Show, Shutdown,
+    Status, Wait,
 };
 pub use response::{RequestError, Response};
 pub use target::{ArrayJob, ArrayName, Target};

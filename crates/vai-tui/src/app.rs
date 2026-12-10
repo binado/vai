@@ -8,9 +8,9 @@ pub enum Action {
     /// Open this stream of the job's log.
     Logs(JobId, LogStream),
     Cancel(JobId),
-    Resubmit(JobId),
-    /// Submit a new command.
-    Submit(Argv),
+    Requeue(JobId),
+    /// Add a new command.
+    Add(Argv),
 }
 
 /// The jobs on screen, the selected one and the last message.
@@ -89,7 +89,7 @@ impl App {
             KeyCode::Char('l') => id.map(|id| Action::Logs(id, LogStream::Stdout)),
             KeyCode::Char('e') => id.map(|id| Action::Logs(id, LogStream::Stderr)),
             KeyCode::Char('c') => id.map(Action::Cancel),
-            KeyCode::Char('r') => id.map(Action::Resubmit),
+            KeyCode::Char('r') => id.map(Action::Requeue),
             KeyCode::Char('n') => {
                 self.input = Some(String::new());
                 None
@@ -98,7 +98,7 @@ impl App {
         }
     }
 
-    /// A key while the prompt is open: Enter submits the line, Esc closes it.
+    /// A key while the prompt is open: Enter adds the line, Esc closes it.
     fn handle_input_key(&mut self, key: KeyEvent) -> Option<Action> {
         let input = self.input.as_mut()?;
         match key.code {
@@ -110,7 +110,7 @@ impl App {
             KeyCode::Enter => {
                 let line = self.input.take()?;
                 return match parse_command(&line) {
-                    Ok(argv) => Some(Action::Submit(argv)),
+                    Ok(argv) => Some(Action::Add(argv)),
                     Err(message) => {
                         self.status = Some(message);
                         None

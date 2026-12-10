@@ -138,23 +138,20 @@ fn it_initializes_and_lists_its_six_tools() {
         .map(|tool| tool["name"].as_str().unwrap())
         .collect();
     names.sort_unstable();
-    assert_eq!(
-        names,
-        ["cancel", "logs", "show", "status", "submit", "wait"]
-    );
+    assert_eq!(names, ["add", "cancel", "logs", "show", "status", "wait"]);
 }
 
 #[test]
-fn a_job_is_submitted_waited_for_read_and_listed() {
+fn a_job_is_added_waited_for_read_and_listed() {
     let home = Home::new();
     let mut session = home.session();
     session.initialize();
 
-    let submitted = session.tool(
-        "submit",
+    let added = session.tool(
+        "add",
         &json!({ "argv": ["sh", "-c", "echo out"], "label": "greet" }),
     );
-    assert_eq!(submitted["id"], 1);
+    assert_eq!(added["id"], 1);
 
     let waited = session.tool("wait", &json!({ "targets": ["1"], "timeout_secs": 10 }));
     assert_eq!(waited["timed_out"], false);
@@ -183,7 +180,7 @@ fn a_relative_cwd_is_resolved_against_the_servers_directory() {
     let mut session = home.session();
     session.initialize();
 
-    session.tool("submit", &json!({ "argv": ["true"], "cwd": "." }));
+    session.tool("add", &json!({ "argv": ["true"], "cwd": "." }));
     let shown = session.tool("show", &json!({ "target": "1" }));
     let here = std::env::current_dir().unwrap();
     assert_eq!(shown["cwd"], here.join(".").to_str().unwrap());
@@ -197,7 +194,7 @@ fn status_lists_only_the_sessions_own_jobs_unless_asked_for_all() {
     first.initialize();
     second.initialize();
 
-    first.tool("submit", &json!({ "argv": ["true"] }));
+    first.tool("add", &json!({ "argv": ["true"] }));
 
     assert_eq!(second.tool("status", &json!({})), json!([]));
     let all = second.tool("status", &json!({ "all": true }));
@@ -213,7 +210,7 @@ fn wait_gives_up_at_its_timeout_and_reports_running() {
     let home = Home::new();
     let mut session = home.session();
     session.initialize();
-    session.tool("submit", &json!({ "argv": ["sleep", "30"] }));
+    session.tool("add", &json!({ "argv": ["sleep", "30"] }));
 
     let started = Instant::now();
     let waited = session.tool("wait", &json!({ "targets": ["1"], "timeout_secs": 1 }));
@@ -232,9 +229,9 @@ fn bad_arguments_are_errors_and_the_server_keeps_answering() {
     session.initialize();
 
     for (name, arguments) in [
-        ("submit", json!({ "argv": [] })),
-        ("submit", json!({ "argv": ["true"], "cpus": 0 })),
-        ("submit", json!({ "argv": ["true"], "colour": "red" })),
+        ("add", json!({ "argv": [] })),
+        ("add", json!({ "argv": ["true"], "cpus": 0 })),
+        ("add", json!({ "argv": ["true"], "colour": "red" })),
         ("wait", json!({ "targets": ["1"] })),
         ("logs", json!({ "target": "1", "tail": 5, "offset": 0 })),
         ("show", json!({ "target": "not-a-target!" })),

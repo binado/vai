@@ -4,7 +4,7 @@ use std::num::NonZeroU64;
 use std::path::PathBuf;
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use vai_api::{Argv, Exit, JobId, JobRecord, Process, Submit};
+use vai_api::{Add, Argv, Exit, JobId, JobRecord, Process};
 
 pub fn key(code: KeyCode) -> KeyEvent {
     KeyEvent::new(code, KeyModifiers::NONE)
@@ -13,7 +13,7 @@ pub fn key(code: KeyCode) -> KeyEvent {
 pub fn queued(id: u64, command: &[&str]) -> JobRecord {
     let argv = Argv::new(command.iter().map(ToString::to_string).collect()).unwrap();
     let id = JobId::try_from(NonZeroU64::new(id).unwrap().get()).unwrap();
-    JobRecord::queued(id, &Submit::new(argv, PathBuf::from("/tmp")), 0)
+    JobRecord::queued(id, &Add::new(argv, PathBuf::from("/tmp")), 0)
 }
 
 pub fn running(id: u64, command: &[&str]) -> JobRecord {

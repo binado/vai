@@ -5,12 +5,12 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::{Argv, ArrayJob, ArrayName, JobId, JobState, ParseError, Provenance, Submit, Threads};
+use crate::{Add, Argv, ArrayJob, ArrayName, JobId, JobState, ParseError, Provenance, Threads};
 
 /// Everything recorded about a job: its `meta.json` on disk, and what the
 /// daemon answers about it. Times are milliseconds since the Unix epoch.
 ///
-/// The submitted environment is not part of it: it is kept in memory only.
+/// The added environment is not part of it: it is kept in memory only.
 ///
 /// Its state moves only through the transition methods, and a record read
 /// from disk or from the socket is refused when its fields contradict its
@@ -34,7 +34,7 @@ pub struct JobRecord {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     index: Option<usize>,
     state: JobState,
-    submitted_ms: u64,
+    added_ms: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     started_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -51,21 +51,21 @@ pub struct JobRecord {
 }
 
 impl JobRecord {
-    /// A queued job `id`, as `submit` asked for it at `submitted_ms`.
-    pub fn queued(id: JobId, submit: &Submit, submitted_ms: u64) -> Self {
+    /// A queued job `id`, as `add` asked for it at `added_ms`.
+    pub fn queued(id: JobId, add: &Add, added_ms: u64) -> Self {
         Self {
             id,
-            argv: submit.argv.clone(),
-            cwd: submit.cwd.clone(),
-            cpus: submit.cpus,
-            threads: submit.threads,
-            label: submit.label.clone(),
-            session: submit.session.clone(),
-            provenance: submit.provenance.clone().map(Box::new),
+            argv: add.argv.clone(),
+            cwd: add.cwd.clone(),
+            cpus: add.cpus,
+            threads: add.threads,
+            label: add.label.clone(),
+            session: add.session.clone(),
+            provenance: add.provenance.clone().map(Box::new),
             array: None,
             index: None,
             state: JobState::Queued,
-            submitted_ms,
+            added_ms,
             started_ms: None,
             ended_ms: None,
             process: None,
@@ -116,7 +116,7 @@ impl JobRecord {
         self.label.as_deref()
     }
 
-    /// The session that submitted it.
+    /// The session that added it.
     pub fn session(&self) -> Option<&str> {
         self.session.as_deref()
     }
@@ -143,9 +143,9 @@ impl JobRecord {
         self.state
     }
 
-    /// When it was submitted.
-    pub fn submitted_ms(&self) -> u64 {
-        self.submitted_ms
+    /// When it was added.
+    pub fn added_ms(&self) -> u64 {
+        self.added_ms
     }
 
     /// When it started, if it did.
@@ -175,7 +175,7 @@ impl JobRecord {
         self.rusage.as_deref().copied()
     }
 
-    /// The environment variables vai set for it, on top of the submitted
+    /// The environment variables vai set for it, on top of the added
     /// environment. Empty until it is spawned.
     pub fn env_set(&self) -> &BTreeMap<String, String> {
         &self.env_set
@@ -439,7 +439,7 @@ struct RawRecord {
     #[serde(default)]
     index: Option<usize>,
     state: JobState,
-    submitted_ms: u64,
+    added_ms: u64,
     #[serde(default)]
     started_ms: Option<u64>,
     #[serde(default)]
@@ -470,7 +470,7 @@ impl TryFrom<RawRecord> for JobRecord {
             array: raw.array,
             index: raw.index,
             state: raw.state,
-            submitted_ms: raw.submitted_ms,
+            added_ms: raw.added_ms,
             started_ms: raw.started_ms,
             ended_ms: raw.ended_ms,
             process: raw.process,

@@ -4,7 +4,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 
 use vai_api::Paths;
-use vai_api::{Argv, JobId, JobRecord, Submit};
+use vai_api::{Add, Argv, JobId, JobRecord};
 use vai_daemon::{Store, StoreError};
 
 fn store() -> (tempfile::TempDir, Store) {
@@ -15,7 +15,7 @@ fn store() -> (tempfile::TempDir, Store) {
 
 fn record(id: u64) -> JobRecord {
     let argv = Argv::new(vec!["echo".to_owned(), "hi".to_owned()]).unwrap();
-    JobRecord::queued(JobId::new(id), &Submit::new(argv, PathBuf::from("/")), 0)
+    JobRecord::queued(JobId::new(id), &Add::new(argv, PathBuf::from("/")), 0)
 }
 
 #[test]

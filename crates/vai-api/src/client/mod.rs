@@ -23,11 +23,11 @@ use connection::Connection;
 pub use daemon_mode::DaemonMode;
 pub use error::Error;
 pub use follow::Follow;
-pub use options::SubmitOptions;
+pub use options::AddOptions;
 
 use crate::{
-    Argv, Argvs, ArrayName, Cancel, Clean, JobId, JobRecord, LogRange, Logs, Paths, Request,
-    Response, Resubmit, Show, Shutdown, Status, Submit, SubmitArray, Target, Wait,
+    Add, AddArray, Argv, Argvs, ArrayName, Cancel, Clean, JobId, JobRecord, LogRange, Logs, Paths,
+    Request, Requeue, Response, Show, Shutdown, Status, Target, Wait,
 };
 
 /// How long a client waits for a daemon it started to answer.
@@ -269,29 +269,29 @@ impl Client {
     ///
     /// [`Error::Refused`] when the job needs more CPUs than the budget, and
     /// the errors of any request.
-    pub async fn submit(&self, argv: Argv, options: SubmitOptions) -> Result<JobId, Error> {
-        self.submit_job(argv, options, Request::Submit).await
+    pub async fn add(&self, argv: Argv, options: AddOptions) -> Result<JobId, Error> {
+        self.add_job(argv, options, Request::Add).await
     }
 
-    /// Submits a single job that can start even when the CPU budget is full.
+    /// Adds a single job that can start even when the CPU budget is full.
     /// Its requested CPUs still count toward the daemon's reservations.
-    pub async fn submit_oversubscribed(
+    pub async fn add_oversubscribed(
         &self,
         argv: Argv,
-        options: SubmitOptions,
+        options: AddOptions,
     ) -> Result<JobId, Error> {
-        self.submit_job(argv, options, Request::SubmitOversubscribed)
+        self.add_job(argv, options, Request::AddOversubscribed)
             .await
     }
 
-    async fn submit_job(
+    async fn add_job(
         &self,
         argv: Argv,
-        options: SubmitOptions,
-        request: fn(Submit) -> Request,
+        options: AddOptions,
+        request: fn(Add) -> Request,
     ) -> Result<JobId, Error> {
         let options = options.resolve().await?;
-        let submit = Submit {
+        let add = Add {
             argv,
             cwd: options.cwd,
             env: options.env,
@@ -301,8 +301,8 @@ impl Client {
             session: options.session,
             provenance: options.provenance,
         };
-        match self.call(request(submit)).await? {
-            Response::Submitted { id } => Ok(id),
+        match self.call(request(add)).await? {
+            Response::Added { id } => Ok(id),
             other => Err(unexpected(&other)),
         }
     }
@@ -314,14 +314,14 @@ impl Client {
     ///
     /// [`Error::Refused`] when an array of that name exists, and the errors
     /// of any request.
-    pub async fn submit_array(
+    pub async fn add_array(
         &self,
         name: ArrayName,
         argvs: Argvs,
-        options: SubmitOptions,
+        options: AddOptions,
     ) -> Result<Vec<JobId>, Error> {
         let options = options.resolve().await?;
-        let array = SubmitArray {
+        let array = AddArray {
             name,
             argvs,
             cwd: options.cwd,
@@ -332,8 +332,8 @@ impl Client {
             session: options.session,
             provenance: options.provenance,
         };
-        match self.call(Request::SubmitArray(array)).await? {
-            Response::ArraySubmitted { ids, .. } => Ok(ids),
+        match self.call(Request::AddArray(array)).await? {
+            Response::ArrayAdded { ids, .. } => Ok(ids),
             other => Err(unexpected(&other)),
         }
     }
@@ -411,27 +411,27 @@ impl Client {
     /// # Errors
     ///
     /// [`Error::Refused`] when a job is not stale.
-    pub async fn resubmit(&self, targets: Vec<Target>) -> Result<Vec<JobId>, Error> {
-        self.resubmit_with(targets, false).await
+    pub async fn requeue(&self, targets: Vec<Target>) -> Result<Vec<JobId>, Error> {
+        self.requeue_with(targets, false).await
     }
 
     /// Queues every stale job again, with the environment of this process.
-    pub async fn resubmit_stale(&self) -> Result<Vec<JobId>, Error> {
-        self.resubmit_with(Vec::new(), true).await
+    pub async fn requeue_stale(&self) -> Result<Vec<JobId>, Error> {
+        self.requeue_with(Vec::new(), true).await
     }
 
-    async fn resubmit_with(
+    async fn requeue_with(
         &self,
         targets: Vec<Target>,
         all_stale: bool,
     ) -> Result<Vec<JobId>, Error> {
-        let request = Resubmit {
+        let request = Requeue {
             targets,
             all_stale,
             env: options::current_env(),
         };
-        match self.call(Request::Resubmit(request)).await? {
-            Response::Resubmitted { ids } => Ok(ids),
+        match self.call(Request::Requeue(request)).await? {
+            Response::Requeued { ids } => Ok(ids),
             other => Err(unexpected(&other)),
         }
     }

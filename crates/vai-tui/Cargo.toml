@@ -1,6 +1,6 @@
 [package]
 name = "vai-tui"
-description = "A terminal UI for the vai daemon: the job queue, with logs, cancel and resubmit"
+description = "A terminal UI for the vai daemon: the job queue, with logs, cancel and requeue"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

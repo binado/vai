@@ -2,7 +2,7 @@
 
 `vai run` runs commands read as JSON Lines, one argv array per line, and waits for them, with each command's output grouped like GNU `parallel`.
 
-It does so through vai's per-user daemon, which queues jobs under a shared CPU budget, so several terminals or agent sessions can submit work without oversubscribing the machine. See [The daemon](#the-daemon).
+It does so through vai's per-user daemon, which queues jobs under a shared CPU budget, so several terminals or agent sessions can add work without oversubscribing the machine. See [The daemon](#the-daemon).
 
 vai used to expand command templates over TOML and JSON files as well. That expander now lives in its own project, [axes](https://github.com/binado/axes), and writes the format vai reads.
 
@@ -49,9 +49,9 @@ vai reads its commands from the file `INPUT`, or from standard input when `INPUT
 
 ## Running
 
-`vai run` is `vai submit --array NAME` followed by `vai wait NAME` and the output of each job, under an array name of its own (`run-<pid>-<time>`). It starts the daemon if it is not running, so the commands share its CPU budget with every other job.
+`vai run` is `vai add --array NAME` followed by `vai wait NAME` and the output of each job, under an array name of its own (`run-<pid>-<time>`). It starts the daemon if it is not running, so the commands share its CPU budget with every other job.
 
-- The options are those of `vai submit`: `--cpus N` (default 1) is what each command reserves, and the daemon runs as many commands at once as the budget allows, in input order; `--threads`, `--label` and `--session` are as there. There is no `-j`: raise the budget with `vai daemon --cpus N`.
+- The options are those of `vai add`: `--cpus N` (default 1) is what each command reserves, and the daemon runs as many commands at once as the budget allows, in input order; `--threads`, `--label` and `--session` are as there. There is no `-j`: raise the budget with `vai daemon --cpus N`.
 - Each command's output is written when every command has finished, in input order, so the output of different commands never mixes: its stdout to stdout, then its stderr to stderr. A command whose output does not end in a newline gets one. Nothing is shown while the commands run; `vai logs` and `vai ps` show them from another terminal.
 - Every command runs, even after a failure. Then vai prints one `✗ <command> (exit status: N)` line per failed command to stderr (`signal: N` when it was killed, `failed` when it could not start, `cancelled` when it was cancelled), and exits with the status of the first failure in input order. A command killed by a signal counts as `128 + signal`; one that could not start counts as 1.
 - Ctrl-C, SIGTERM or SIGHUP cancels the array, as `vai cancel` does: running commands get SIGTERM, then SIGKILL after the daemon's grace period. vai then writes the output the commands produced and exits with status 130. A second signal exits at once, leaving the daemon to finish cancelling.
@@ -62,21 +62,23 @@ vai reads its commands from the file `INPUT`, or from standard input when `INPUT
 ## The daemon
 
 ```text
-vai submit [-O|--oversubscribe] [--cpus N] [--threads auto|N|off] [--label L] [--session ID] [--json] -- ARGV…
-vai submit --array NAME [--cpus N] … < jobs.jsonl
+vai add [-O|--oversubscribe] [--cpus N] [--threads auto|N|off] [--label L] [--session ID] [--json] -- ARGV…
+vai add --array NAME [--cpus N] … < jobs.jsonl
 vai ps [TARGET] [--all | --session ID] [--json]
 vai show TARGET
 vai logs TARGET [--tail N] [--follow] [--stderr]
 vai wait TARGET… [--timeout DURATION] [--json]
 vai cancel TARGET…
-vai resubmit TARGET… | --stale
+vai requeue TARGET… | --stale
 vai clean [--older-than DURATION] [TARGET…]
 vai daemon [--cpus N] [--exit-when-idle DURATION] [start | stop [--force] | restart | status]
 ```
 
-`vai submit` queues one job with a per-user daemon. Jobs submitted to the same daemon share a budget of requested CPUs: a job starts once its `--cpus` (default 1) fit in what running jobs leave free. Queued jobs start in submit order, except that a later, smaller job starts while an earlier, larger one waits (FIFO with backfill). A job that needs more CPUs than the whole budget is refused. The budget is the number of physical cores, or `vai daemon --cpus N`, or `$VAI_CPUS`. It is a coordination, not a limit: vai does not stop a job from using more cores, and processes outside the daemon are not counted.
+`vai add` and `vai requeue` were called `vai submit` and `vai resubmit` before; the old names still work as hidden aliases for one release.
 
-Use `vai submit -O -- cargo fmt` (or `--oversubscribe`) to start a single job even when the budget is full. Its requested CPUs still count toward the budget, so ordinary jobs wait until enough CPUs are free. The job uses the usual logs, status and cancellation. Array submissions use the shared budget.
+`vai add` queues one job with a per-user daemon. Jobs added to the same daemon share a budget of requested CPUs: a job starts once its `--cpus` (default 1) fit in what running jobs leave free. Queued jobs start in queue order, except that a later, smaller job starts while an earlier, larger one waits (FIFO with backfill). A job that needs more CPUs than the whole budget is refused. The budget is the number of physical cores, or `vai daemon --cpus N`, or `$VAI_CPUS`. It is a coordination, not a limit: vai does not stop a job from using more cores, and processes outside the daemon are not counted.
+
+Use `vai add -O -- cargo fmt` (or `--oversubscribe`) to start a single job even when the budget is full. Its requested CPUs still count toward the budget, so ordinary jobs wait until enough CPUs are free. The job uses the usual logs, status and cancellation. Arrays use the shared budget.
 
 - A job runs `ARGV` directly, never through a shell, in the caller's current directory and with the caller's environment, both captured at submission. Environment variables that are not UTF-8 are left out, with a warning. Its standard input is `/dev/null`, and it leads its own process group.
 - On top of the captured environment, every job gets `VAI_JOB_ID` (its id) and `CUDA_VISIBLE_DEVICES` (empty: there are no GPUs yet). `--threads` chooses the thread variables `OMP_NUM_THREADS`, `OPENBLAS_NUM_THREADS`, `MKL_NUM_THREADS`, `JULIA_NUM_THREADS` and `RAYON_NUM_THREADS`: `auto` (default) sets them to `--cpus`, `N` sets them to `N` whatever `--cpus`, and `off` sets none, leaving the captured environment as is. The variables vai sets override captured values, and are recorded as `env_set` in the job's record once it starts.
@@ -87,45 +89,45 @@ Use `vai submit -O -- cargo fmt` (or `--oversubscribe`) to start a single job ev
 
 Provenance: the client records where each job came from in its `meta.json`, under `provenance`, and `vai show` prints it.
 
-- `env` has the variables of the submitting environment that are on the allowlist, stored in full: `PATH`, `VIRTUAL_ENV`, the thread variables (`OMP_NUM_THREADS`, `OPENBLAS_NUM_THREADS`, `MKL_NUM_THREADS`, `JULIA_NUM_THREADS`, `RAYON_NUM_THREADS`), and anything starting with `CUDA_`, `CONDA_`, `JULIA_`, `PYTHON`, `LD_` or `DYLD_`. No other variable is stored, neither its value nor its name, so secrets stay off disk. Set `VAI_ENV_ALLOW` to a comma-separated list of further names to store. The job itself always receives the full environment.
+- `env` has the variables of the environment of `vai add` that are on the allowlist, stored in full: `PATH`, `VIRTUAL_ENV`, the thread variables (`OMP_NUM_THREADS`, `OPENBLAS_NUM_THREADS`, `MKL_NUM_THREADS`, `JULIA_NUM_THREADS`, `RAYON_NUM_THREADS`), and anything starting with `CUDA_`, `CONDA_`, `JULIA_`, `PYTHON`, `LD_` or `DYLD_`. No other variable is stored, neither its value nor its name, so secrets stay off disk. Set `VAI_ENV_ALLOW` to a comma-separated list of further names to store. The job itself always receives the full environment.
 - `checkout_at_submission` is present when the current directory is inside a git repository with a commit: `commit` (`git rev-parse HEAD`), `dirty` (tracked files differ from `HEAD`; untracked files do not count), and, when dirty, `diff` (`git diff HEAD`), cut at 1 MiB with `truncated: true`. It is what the tree looked like when the job was queued, not proof of what ran. Untracked and ignored files, such as input data, are not covered. Without a repository, a commit or `git` on `PATH` there is no such field, and no error.
-- `vai resubmit` keeps the record of the submission.
+- `vai requeue` keeps the record of the submission.
 
 Job states: `queued`, `running`, then `succeeded` (exit 0), `failed` (another exit status, a signal, or the program could not start) or `cancelled`. `vai cancel` cancels a queued job at once; a running job's process group gets SIGTERM, then SIGKILL after 5 seconds, and its CPUs are released once it exits.
 
 If the daemon dies (or the machine reboots) and starts again:
 
 - A job whose process group is still alive is `orphaned`. It keeps its CPUs, and its logs keep growing, until its whole process group is gone; it is then `lost`, with no exit status.
-- A job that was queued is `stale`, because its environment was only in memory. Nothing runs it again by itself. `vai ps` lists stale jobs first, and `vai resubmit` queues them again under the same ids with the caller's current environment.
+- A job that was queued is `stale`, because its environment was only in memory. Nothing runs it again by itself. `vai ps` lists stale jobs first, and `vai requeue` queues them again under the same ids with the caller's current environment.
 
 `vai clean` deletes the directories of finished jobs (`succeeded`, `failed`, `cancelled` or `lost`) and forgets them: `vai show` then says the job is unknown. Without targets it cleans every finished job; `--older-than 30d` keeps those that ended more recently. Naming a job that is not finished (queued, running, orphaned or stale) is refused and cleans nothing. Ids are not reused afterwards.
 
 Output:
 
-- `vai submit` prints the id, or `{"id": N}` with `--json`.
+- `vai add` prints the id, or `{"id": N}` with `--json`.
 - `vai ps` prints a table of id, state, CPUs, array target, label and the command as shell syntax; `--json` prints a JSON array of records.
 - `vai logs` prints the job's standard output (`--stderr`: its standard error), or only its last `N` lines. `--follow` keeps printing what is written until the job ends.
 - `vai wait` returns when every job is final or stale, or when `--timeout` runs out, and prints one `<id> <state>` line per job, or `{"jobs": [records], "timed_out": bool}` with `--json`. If the daemon dies meanwhile, it restarts it and keeps waiting. It exits 0 when every job succeeded, 1 otherwise.
-- `vai cancel`, `vai resubmit` and `vai clean` print the ids they changed, one per line.
+- `vai cancel`, `vai requeue` and `vai clean` print the ids they changed, one per line.
 - `vai daemon status` prints `running …` and exits 0, or `not running` and exits 1.
 
 Errors, such as an unknown id or a job larger than the budget, exit 1; usage errors exit 2. `DURATION` is a number of seconds, optionally followed by `s`, `m`, `h` or `d`.
 
 ### Arrays
 
-`vai submit --array NAME < jobs.jsonl` queues many jobs at once under one name, the local equivalent of a job array. Standard input is the same JSON Lines as `vai run`: one argv array per line, blank lines skipped, every line checked before anything is queued, so a bad line anywhere (named in the error) submits nothing. Empty input is refused, since an array needs a job. Each line is a job of its own, with its own argv; `--cpus`, `--threads`, `--label` and `--session` apply to all of them, and the environment and directory are captured once.
+`vai add --array NAME < jobs.jsonl` queues many jobs at once under one name, the local equivalent of a job array. Standard input is the same JSON Lines as `vai run`: one argv array per line, blank lines skipped, every line checked before anything is queued, so a bad line anywhere (named in the error) adds nothing. Empty input is refused, since an array needs a job. Each line is a job of its own, with its own argv; `--cpus`, `--threads`, `--label` and `--session` apply to all of them, and the environment and directory are captured once.
 
-- Job `i` (counting from 0, in input order) is the target `NAME.i`; `NAME` is the whole array. `ps`, `wait`, `cancel`, `pause`, `resume`, `resubmit`, `show` and `logs` accept them like job ids (`show` and `logs` need one job). `NAME` uses letters, digits, `-` and `_`, and is not only digits.
+- Job `i` (counting from 0, in input order) is the target `NAME.i`; `NAME` is the whole array. `ps`, `wait`, `cancel`, `pause`, `resume`, `requeue`, `show` and `logs` accept them like job ids (`show` and `logs` need one job). `NAME` uses letters, digits, `-` and `_`, and is not only digits.
 - An array name is taken while any of its jobs exists, even when every job has ended; a duplicate is refused. `vai clean` removing the last job frees the name. An array has no file of its own: after a restart it is rebuilt from the `array` and `index` of its jobs' records.
 - Array jobs also get `VAI_ARRAY` (the name) and `VAI_ARRAY_INDEX` (the index), and their records have `array` and `index`. `vai ps` shows the target (`grid.3`) in the `ARRAY` column.
-- `vai submit --array` prints the ids one per line, in index order, or `{"array": NAME, "ids": [...]}` with `--json`.
-- After a daemon restart the queued jobs of an array are `stale` like any queued job; `vai resubmit NAME` queues them again when every job of the array is stale (otherwise name the stale jobs, such as `NAME.1`).
+- `vai add --array` prints the ids one per line, in index order, or `{"array": NAME, "ids": [...]}` with `--json`.
+- After a daemon restart the queued jobs of an array are `stale` like any queued job; `vai requeue NAME` queues them again when every job of the array is stale (otherwise name the stale jobs, such as `NAME.1`).
 
 Not implemented yet: GPUs. The daemon runs on Unix only.
 
 ## Terminal UI
 
-`vai tui` shows the queue (id, command, status) and refreshes it every second; statuses are green (succeeded), red (failed, lost) or yellow (queued, running). Keys: `↑`/`↓` or `j`/`k` select, `n` opens a prompt for a new command (split like a shell would, never run through one; Enter submits it from the directory `vai tui` was started in, Esc cancels), `l` opens the job's stdout log in `$VISUAL` or `$EDITOR` (`vi` by default), `e` its stderr log, `c` cancels it, `r` resubmits it (stale jobs only), `q` or `Esc` quits.
+`vai tui` shows the queue (id, command, status) and refreshes it every second; statuses are green (succeeded), red (failed, lost) or yellow (queued, running). Keys: `↑`/`↓` or `j`/`k` select, `n` opens a prompt for a new command (split like a shell would, never run through one; Enter adds it from the directory `vai tui` was started in, Esc cancels), `l` opens the job's stdout log in `$VISUAL` or `$EDITOR` (`vi` by default), `e` its stderr log, `c` cancels it, `r` requeues it (stale jobs only), `q` or `Esc` quits.
 
 ## MCP
 
@@ -135,9 +137,9 @@ Not implemented yet: GPUs. The daemon runs on Unix only.
 { "mcpServers": { "vai": { "command": "vai", "args": ["mcp"] } } }
 ```
 
-Each `vai mcp` process creates its own session id and tags every job it submits with it; `status` lists only that session's jobs unless `all` is set. The tools are:
+Each `vai mcp` process creates its own session id and tags every job it adds with it; `status` lists only that session's jobs unless `all` is set. The tools are:
 
-- `submit`: `argv`, and optionally `cwd` (default: the server's), `cpus`, `threads` (`auto|N|off`) and `label`. Returns `{"id": N}`. The environment is the server's, as with `vai submit`.
+- `add`: `argv`, and optionally `cwd` (default: the server's), `cpus`, `threads` (`auto|N|off`) and `label`. Returns `{"id": N}`. The environment is the server's, as with `vai add`.
 - `status`: optionally `target` and `all`. Returns compact jobs: `id`, `state`, `command`, and `label` and `exit` when there are any.
 - `show`: the full record of one job.
 - `logs`: the last `tail` lines (default 50) of a job's output, or everything from byte `offset`; `stderr` reads standard error. Returns `{"text", "next_offset"}`.

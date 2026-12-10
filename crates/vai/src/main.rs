@@ -47,8 +47,8 @@ fn run(cli: &Cli) -> Result<Exit, Error> {
 async fn dispatch(command: &Command) -> Result<Exit, Error> {
     match command {
         Command::Run(args) => run::run(args).await,
-        Command::Submit(args) => commands::submit(args).await,
-        Command::Resubmit(args) => commands::resubmit(args).await,
+        Command::Add(args) => commands::add(args).await,
+        Command::Requeue(args) => commands::requeue(args).await,
         Command::Ps(args) => commands::ps(args).await,
         Command::Show(args) => commands::show(args).await,
         Command::Logs(args) => commands::logs(args).await,

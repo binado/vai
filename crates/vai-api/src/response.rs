@@ -11,12 +11,12 @@ use crate::{ArrayName, JobId, JobRecord, JobState, Target};
 #[non_exhaustive]
 pub enum Response {
     /// The job was queued.
-    Submitted {
+    Added {
         /// Its id.
         id: JobId,
     },
     /// The array was queued.
-    ArraySubmitted {
+    ArrayAdded {
         /// Its name.
         array: ArrayName,
         /// The ids of its jobs, in index order.
@@ -53,7 +53,7 @@ pub enum Response {
         ids: Vec<JobId>,
     },
     /// The stale jobs queued again.
-    Resubmitted {
+    Requeued {
         /// Their ids, unchanged.
         ids: Vec<JobId>,
     },
@@ -114,7 +114,7 @@ pub enum RequestError {
         capacity: NonZeroU32,
     },
 
-    /// Only stale jobs can be resubmitted.
+    /// Only stale jobs can be requeued.
     #[error("job {id} is {state}, not stale")]
     NotStale {
         /// The job.

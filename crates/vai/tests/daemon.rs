@@ -22,9 +22,9 @@ fn assert_failure(output: &Output, code: i32, message: &str) {
 }
 
 #[test]
-fn a_submitted_job_runs_and_its_record_and_output_can_be_read() {
+fn a_added_job_runs_and_its_record_and_output_can_be_read() {
     let home = Home::new();
-    let id = home.submit(&[
+    let id = home.add(&[
         "--label",
         "greet",
         "--",
@@ -63,10 +63,10 @@ fn a_submitted_job_runs_and_its_record_and_output_can_be_read() {
 }
 
 #[test]
-fn the_submitted_environment_and_directory_are_the_callers() {
+fn the_added_environment_and_directory_are_the_callers() {
     let home = Home::new();
     let dir = TempDir::new().unwrap();
-    let mut command = home.command(&["submit", "--", "sh", "-c", "echo $GREETING; pwd"]);
+    let mut command = home.command(&["add", "--", "sh", "-c", "echo $GREETING; pwd"]);
     command.env("GREETING", "hello").current_dir(dir.path());
     assert!(command.output().unwrap().status.success());
     home.ok(&["wait", "1"]);
@@ -80,8 +80,8 @@ fn the_submitted_environment_and_directory_are_the_callers() {
 #[test]
 fn listing_defaults_to_the_callers_session() {
     let home = Home::new();
-    home.submit(&["--session", "a", "--", "true"]);
-    home.submit(&["--session", "b", "--", "true"]);
+    home.add(&["--session", "a", "--", "true"]);
+    home.add(&["--session", "b", "--", "true"]);
 
     let ids = |listed: Value| {
         listed
@@ -103,7 +103,7 @@ fn listing_defaults_to_the_callers_session() {
 fn following_logs_ends_when_the_reader_goes_away() {
     let home = Home::new();
     let id = home
-        .submit(&["--", "sh", "-c", "while :; do echo tick; sleep 0.05; done"])
+        .add(&["--", "sh", "-c", "while :; do echo tick; sleep 0.05; done"])
         .to_string();
     home.until("output", || home.ok(&["logs", &id]).contains("tick"));
 
@@ -139,7 +139,7 @@ fn following_logs_ends_when_the_reader_goes_away() {
 #[test]
 fn a_failed_job_makes_wait_fail() {
     let home = Home::new();
-    home.submit(&["--", "sh", "-c", "exit 3"]);
+    home.add(&["--", "sh", "-c", "exit 3"]);
     let output = home.vai(&["wait", "1"]);
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(String::from_utf8_lossy(&output.stdout), "1 failed\n");
@@ -148,7 +148,7 @@ fn a_failed_job_makes_wait_fail() {
 #[test]
 fn a_wait_that_times_out_says_so() {
     let home = Home::new();
-    home.submit(&["--", "sleep", "30"]);
+    home.add(&["--", "sleep", "30"]);
     let output = home.vai(&["wait", "1", "--timeout", "1s", "--json"]);
     assert_eq!(output.status.code(), Some(1));
     let waited: Value = serde_json::from_slice(&output.stdout).unwrap();
@@ -159,9 +159,9 @@ fn a_wait_that_times_out_says_so() {
 #[test]
 fn oversubscribed_job_starts_and_counts_toward_the_budget() {
     let home = Home::new();
-    let heavy = home.submit(&["--cpus", "4", "--", "sleep", "30"]);
-    let queued = home.submit(&["--cpus", "4", "--", "true"]);
-    let bypass = home.submit(&["-O", "--", "sleep", "30"]);
+    let heavy = home.add(&["--cpus", "4", "--", "sleep", "30"]);
+    let queued = home.add(&["--cpus", "4", "--", "true"]);
+    let bypass = home.add(&["-O", "--", "sleep", "30"]);
     home.until("the bypass job to run", || {
         home.state_of(bypass) == "running"
     });
@@ -178,8 +178,8 @@ fn oversubscribed_job_starts_and_counts_toward_the_budget() {
 #[test]
 fn cancel_stops_a_running_job_and_a_queued_one() {
     let home = Home::new();
-    home.submit(&["--cpus", "4", "--", "sleep", "30"]);
-    home.submit(&["--cpus", "4", "--", "true"]);
+    home.add(&["--cpus", "4", "--", "sleep", "30"]);
+    home.add(&["--cpus", "4", "--", "true"]);
     home.until("job 1 to run", || home.state_of(1) == "running");
 
     assert_eq!(home.ok(&["cancel", "1", "2"]), "1\n2\n");
@@ -199,14 +199,14 @@ fn refusals_name_the_problem() {
         "there is no job or array `grid`",
     );
     assert_failure(
-        &home.vai(&["submit", "--cpus", "5", "--", "true"]),
+        &home.vai(&["add", "--cpus", "5", "--", "true"]),
         1,
         "the job needs 5 CPUs but the budget is 4",
     );
-    home.submit(&["--", "true"]);
+    home.add(&["--", "true"]);
     home.ok(&["wait", "1"]);
     assert_failure(
-        &home.vai(&["resubmit", "1"]),
+        &home.vai(&["requeue", "1"]),
         1,
         "job 1 is succeeded, not stale",
     );
@@ -224,11 +224,11 @@ const THREE_JOBS: &str = concat!(
 #[test]
 fn an_array_runs_its_jobs_and_answers_to_its_targets() {
     let home = Home::new();
-    let output = home.submit_array(&["grid", "--json"], THREE_JOBS);
+    let output = home.add_array(&["grid", "--json"], THREE_JOBS);
     assert!(output.status.success());
-    let submitted: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let added: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(
-        submitted,
+        added,
         serde_json::json!({"array": "grid", "ids": [1, 2, 3]})
     );
 
@@ -266,7 +266,7 @@ fn an_array_runs_its_jobs_and_answers_to_its_targets() {
 fn an_array_job_sees_its_array_and_index() {
     let home = Home::new();
     let lines = "[\"env\"]\n[\"env\"]\n";
-    let output = home.submit_array(&["grid"], lines);
+    let output = home.add_array(&["grid"], lines);
     assert_eq!(String::from_utf8_lossy(&output.stdout), "1\n2\n");
     home.ok(&["wait", "grid"]);
     for index in 0..2 {
@@ -277,7 +277,7 @@ fn an_array_job_sees_its_array_and_index() {
             "{logs}"
         );
     }
-    let single = home.submit(&["--", "env"]);
+    let single = home.add(&["--", "env"]);
     home.ok(&["wait", &single.to_string()]);
     assert!(
         !home
@@ -289,25 +289,25 @@ fn an_array_job_sees_its_array_and_index() {
 #[test]
 fn cleaning_a_whole_array_frees_its_name() {
     let home = Home::new();
-    home.submit_array(&["grid"], "[\"true\"]\n[\"true\"]\n");
+    home.add_array(&["grid"], "[\"true\"]\n[\"true\"]\n");
     home.ok(&["wait", "grid"]);
 
     home.ok(&["clean", "grid.0"]);
     assert_failure(
-        &home.submit_array(&["grid"], "[\"true\"]\n"),
+        &home.add_array(&["grid"], "[\"true\"]\n"),
         1,
         "there is an array named `grid` already",
     );
 
     home.ok(&["clean", "grid"]);
-    let output = home.submit_array(&["grid"], "[\"true\"]\n");
+    let output = home.add_array(&["grid"], "[\"true\"]\n");
     assert_eq!(String::from_utf8_lossy(&output.stdout), "3\n");
 }
 
 #[test]
 fn an_array_job_can_be_cancelled_by_its_target() {
     let home = Home::new();
-    home.submit_array(
+    home.add_array(
         &["grid"],
         "[\"sleep\", \"30\"]\n[\"sleep\", \"30\"]\n[\"sleep\", \"30\"]\n",
     );
@@ -321,11 +321,11 @@ fn an_array_job_can_be_cancelled_by_its_target() {
 }
 
 #[test]
-fn a_bad_array_submits_nothing() {
+fn a_bad_array_adds_nothing() {
     let home = Home::new();
-    let output = home.submit_array(&["grid"], "[\"true\"]\n\n[\"true\", 1]\n");
+    let output = home.add_array(&["grid"], "[\"true\"]\n\n[\"true\", 1]\n");
     assert_failure(&output, 1, "line 3");
-    let output = home.submit_array(&["grid"], "\n  \n");
+    let output = home.add_array(&["grid"], "\n  \n");
     assert_failure(&output, 1, "an array needs at least one job");
     assert_eq!(
         home.ok(&["ps", "--all", "--json"]),
@@ -333,12 +333,8 @@ fn a_bad_array_submits_nothing() {
         "nothing was queued"
     );
 
-    assert!(
-        home.submit_array(&["grid"], "[\"true\"]\n")
-            .status
-            .success()
-    );
-    let output = home.submit_array(&["grid"], "[\"true\"]\n");
+    assert!(home.add_array(&["grid"], "[\"true\"]\n").status.success());
+    let output = home.add_array(&["grid"], "[\"true\"]\n");
     assert_failure(&output, 1, "there is an array named `grid` already");
     assert_eq!(
         home.json(&["ps", "--all", "--json"])
@@ -352,7 +348,7 @@ fn a_bad_array_submits_nothing() {
 #[test]
 fn an_array_survives_a_daemon_crash_without_a_file_of_its_own() {
     let home = Home::new();
-    home.submit_array(&["grid"], "[\"sleep\", \"30\"]\n[\"true\"]\n[\"true\"]\n");
+    home.add_array(&["grid"], "[\"sleep\", \"30\"]\n[\"true\"]\n[\"true\"]\n");
     home.until("the array's jobs to start", || {
         home.state_of(1) == "running" && home.state_of(3) == "succeeded"
     });
@@ -373,7 +369,7 @@ fn an_array_survives_a_daemon_crash_without_a_file_of_its_own() {
     assert_eq!(home.json(&["show", "grid.1"])["id"], 2);
     assert!(!home.state().join("arrays").exists());
     assert_failure(
-        &home.submit_array(&["grid"], "[\"true\"]\n"),
+        &home.add_array(&["grid"], "[\"true\"]\n"),
         1,
         "there is an array named `grid` already",
     );
@@ -404,7 +400,7 @@ fn the_daemon_starts_on_demand_and_stops_on_request() {
     );
     assert_eq!(mode & 0o777, 0o700, "the state directory is private");
 
-    home.submit(&["--", "sleep", "30"]);
+    home.add(&["--", "sleep", "30"]);
     home.until("job 1 to run", || home.state_of(1) == "running");
     assert_failure(
         &home.vai(&["daemon", "stop"]),
@@ -451,18 +447,18 @@ fn a_daemon_of_another_protocol_is_refused_with_a_hint() {
     std::fs::remove_file(home.state().join("vai.sock")).unwrap();
 }
 
-/// The M0 acceptance test: with a budget of 4, two sessions submit
+/// The M0 acceptance test: with a budget of 4, two sessions add
 /// jobs that each need 4 CPUs while a third waits on them; the daemon is
-/// killed while one job holds the whole budget, and a fresh submit starts a
+/// killed while one job holds the whole budget, and a fresh add starts a
 /// new daemon.
 #[test]
 fn m0_jobs_share_a_budget_and_survive_a_daemon_crash() {
     let home = Home::new();
     let counter = "i=0; while [ $i -lt 20 ]; do echo $i; i=$((i+1)); sleep 0.1; done";
-    let mut first = home.command(&["submit", "--cpus", "4", "--", "sh", "-c", counter]);
+    let mut first = home.command(&["add", "--cpus", "4", "--", "sh", "-c", counter]);
     first.env("VAI_SESSION", "a");
     assert!(first.output().unwrap().status.success());
-    let mut second = home.command(&["submit", "--cpus", "4", "--", "echo", "queued"]);
+    let mut second = home.command(&["add", "--cpus", "4", "--", "echo", "queued"]);
     second.env("VAI_SESSION", "b");
     assert!(second.output().unwrap().status.success());
     let waiter = home
@@ -486,7 +482,7 @@ fn m0_jobs_share_a_budget_and_survive_a_daemon_crash() {
     let size_at_crash = log_size();
 
     // The next client starts a new daemon.
-    let fresh = home.submit(&["--cpus", "4", "--", "echo", "fresh"]);
+    let fresh = home.add(&["--cpus", "4", "--", "echo", "fresh"]);
     assert_eq!(fresh, 3);
     assert_eq!(home.state_of(1), "orphaned");
     assert_eq!(home.state_of(2), "stale");
@@ -502,7 +498,7 @@ fn m0_jobs_share_a_budget_and_survive_a_daemon_crash() {
     assert_eq!(order, [2, 1, 3], "stale jobs are listed first");
     let ps = home.vai(&["ps", "--all"]);
     let hint = String::from_utf8_lossy(&ps.stderr);
-    assert!(hint.contains("`vai resubmit 2`"), "{hint}");
+    assert!(hint.contains("`vai requeue 2`"), "{hint}");
 
     home.until("the orphan's log to grow", || log_size() > size_at_crash);
 
@@ -530,7 +526,7 @@ fn m0_jobs_share_a_budget_and_survive_a_daemon_crash() {
         "output from before and after the crash"
     );
 
-    assert_eq!(home.ok(&["resubmit", "--stale"]), "2\n");
+    assert_eq!(home.ok(&["requeue", "--stale"]), "2\n");
     assert_eq!(home.ok(&["wait", "2"]), "2 succeeded\n");
     assert_eq!(home.ok(&["logs", "2"]), "queued\n");
 }
@@ -538,7 +534,7 @@ fn m0_jobs_share_a_budget_and_survive_a_daemon_crash() {
 #[test]
 fn restarting_the_daemon_keeps_its_running_jobs() {
     let home = Home::new();
-    let id = home.submit(&["--", "sleep", "30"]);
+    let id = home.add(&["--", "sleep", "30"]);
     home.until("the job to run", || home.state_of(id) == "running");
 
     home.ok(&["daemon", "restart"]);
@@ -588,9 +584,9 @@ fn head(dir: &std::path::Path) -> String {
     String::from_utf8(output.stdout).unwrap().trim().to_owned()
 }
 
-/// Submits `true` from `dir` and returns its record.
-fn submit_from(home: &Home, dir: &std::path::Path, env: &[(&str, &str)]) -> Value {
-    let mut command = home.command(&["submit", "--json", "--", "true"]);
+/// Adds `true` from `dir` and returns its record.
+fn add_from(home: &Home, dir: &std::path::Path, env: &[(&str, &str)]) -> Value {
+    let mut command = home.command(&["add", "--json", "--", "true"]);
     command.current_dir(dir).envs(env.iter().copied());
     let output = command.output().unwrap();
     assert!(output.status.success());
@@ -599,10 +595,10 @@ fn submit_from(home: &Home, dir: &std::path::Path, env: &[(&str, &str)]) -> Valu
 }
 
 #[test]
-fn a_job_submitted_from_a_clean_checkout_records_its_commit() {
+fn a_job_added_from_a_clean_checkout_records_its_commit() {
     let home = Home::new();
     let repo = repository();
-    let record = submit_from(&home, repo.path(), &[]);
+    let record = add_from(&home, repo.path(), &[]);
     let checkout = &record["provenance"]["checkout_at_submission"];
     assert_eq!(checkout["commit"], head(repo.path()));
     assert_eq!(checkout["dirty"], false);
@@ -614,7 +610,7 @@ fn git_environment_variables_do_not_redirect_the_checkout() {
     let home = Home::new();
     let repo = repository();
     let elsewhere = TempDir::new().unwrap();
-    let record = submit_from(
+    let record = add_from(
         &home,
         repo.path(),
         &[("GIT_DIR", elsewhere.path().to_str().unwrap())],
@@ -630,14 +626,14 @@ fn a_dirty_checkout_records_its_diff_but_untracked_files_do_not_count() {
     let home = Home::new();
     let repo = repository();
     std::fs::write(repo.path().join("untracked.txt"), "new\n").unwrap();
-    let record = submit_from(&home, repo.path(), &[]);
+    let record = add_from(&home, repo.path(), &[]);
     assert_eq!(
         record["provenance"]["checkout_at_submission"]["dirty"],
         false
     );
 
     std::fs::write(repo.path().join("tracked.txt"), "two\n").unwrap();
-    let record = submit_from(&home, repo.path(), &[]);
+    let record = add_from(&home, repo.path(), &[]);
     let checkout = &record["provenance"]["checkout_at_submission"];
     assert_eq!(checkout["dirty"], true);
     let diff = checkout["diff"].as_str().unwrap();
@@ -651,7 +647,7 @@ fn a_diff_over_the_cap_is_truncated_and_marked() {
     let repo = repository();
     let big = "x".repeat(2 * 1024 * 1024);
     std::fs::write(repo.path().join("tracked.txt"), big).unwrap();
-    let record = submit_from(&home, repo.path(), &[]);
+    let record = add_from(&home, repo.path(), &[]);
     let checkout = &record["provenance"]["checkout_at_submission"];
     assert_eq!(checkout["truncated"], true);
     assert_eq!(checkout["diff"].as_str().unwrap().len(), 1024 * 1024);
@@ -661,7 +657,7 @@ fn a_diff_over_the_cap_is_truncated_and_marked() {
 fn outside_a_repository_there_is_no_checkout() {
     let home = Home::new();
     let dir = TempDir::new().unwrap();
-    let record = submit_from(&home, dir.path(), &[]);
+    let record = add_from(&home, dir.path(), &[]);
     assert!(record["provenance"].is_object());
     assert_eq!(record["provenance"].get("checkout_at_submission"), None);
 }
@@ -670,7 +666,7 @@ fn outside_a_repository_there_is_no_checkout() {
 fn only_allowlisted_variables_are_stored_in_full() {
     let home = Home::new();
     let dir = TempDir::new().unwrap();
-    let record = submit_from(
+    let record = add_from(
         &home,
         dir.path(),
         &[
@@ -714,7 +710,7 @@ fn walk(dir: &std::path::Path) -> Vec<PathBuf> {
 #[test]
 fn stopping_the_daemon_with_a_signal_does_not_wait_for_its_jobs() {
     let home = Home::new();
-    let id = home.submit(&["--", "sleep", "30"]);
+    let id = home.add(&["--", "sleep", "30"]);
     home.until("the job to run", || home.state_of(id) == "running");
     let lock = std::fs::read_to_string(home.state().join("daemon.lock")).unwrap();
     let pid = lock.trim();
@@ -736,9 +732,9 @@ fn stopping_the_daemon_with_a_signal_does_not_wait_for_its_jobs() {
 #[test]
 fn clean_deletes_finished_jobs_and_never_reuses_their_ids() {
     let home = Home::new();
-    let done = home.submit(&["--", "true"]);
+    let done = home.add(&["--", "true"]);
     home.ok(&["wait", &done.to_string()]);
-    let running = home.submit(&["--", "sleep", "30"]);
+    let running = home.add(&["--", "sleep", "30"]);
     home.until("the job to run", || home.state_of(running) == "running");
     let dir = |id: u64| home.state().join("jobs").join(id.to_string());
     assert!(dir(done).is_dir());
@@ -762,7 +758,7 @@ fn clean_deletes_finished_jobs_and_never_reuses_their_ids() {
     assert_eq!(home.ok(&["clean", "2"]), "2\n");
     home.ok(&["daemon", "restart"]);
     assert_eq!(
-        home.submit(&["--", "true"]),
+        home.add(&["--", "true"]),
         3,
         "ids survive cleaning and restarts"
     );
@@ -771,9 +767,9 @@ fn clean_deletes_finished_jobs_and_never_reuses_their_ids() {
 #[test]
 fn a_wait_for_a_job_that_is_cleaned_meanwhile_is_an_error() {
     let home = Home::new();
-    let failed = home.submit(&["--", "false"]);
+    let failed = home.add(&["--", "false"]);
     home.vai(&["wait", &failed.to_string()]);
-    let running = home.submit(&["--", "sleep", "30"]);
+    let running = home.add(&["--", "sleep", "30"]);
     home.until("the job to run", || home.state_of(running) == "running");
 
     let wait = home

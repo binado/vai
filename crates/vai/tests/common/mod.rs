@@ -70,16 +70,16 @@ impl Home {
         serde_json::from_str(&self.ok(arguments)).unwrap()
     }
 
-    pub fn submit(&self, arguments: &[&str]) -> u64 {
-        let mut all = vec!["submit", "--json"];
+    pub fn add(&self, arguments: &[&str]) -> u64 {
+        let mut all = vec!["add", "--json"];
         all.extend_from_slice(arguments);
         self.json(&all)["id"].as_u64().unwrap()
     }
 
-    /// Runs `vai submit --array` with `lines` on its standard input.
-    pub fn submit_array(&self, arguments: &[&str], lines: &str) -> Output {
+    /// Runs `vai add --array` with `lines` on its standard input.
+    pub fn add_array(&self, arguments: &[&str], lines: &str) -> Output {
         let mut child = self
-            .command(&["submit", "--array"])
+            .command(&["add", "--array"])
             .args(arguments)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

@@ -3,7 +3,7 @@ use std::num::NonZeroU32;
 
 use thiserror::Error;
 use vai_api::{
-    ArrayJob, ArrayName, Exit, JobId, JobRecord, JobState, Process, Rusage, Submit, Target,
+    Add, ArrayJob, ArrayName, Exit, JobId, JobRecord, JobState, Process, Rusage, Target,
     TransitionError,
 };
 
@@ -120,7 +120,7 @@ pub enum StateError {
         state: JobState,
     },
 
-    /// Only stale jobs can be resubmitted.
+    /// Only stale jobs can be requeued.
     #[error("job {id} is {state}, not stale")]
     NotStale {
         /// The job.
@@ -248,44 +248,44 @@ impl State {
         u64::from(self.capacity.get()).saturating_sub(self.reserved) as u32
     }
 
-    /// The id the next submitted job gets.
+    /// The id the next added job gets.
     pub fn next_id(&self) -> JobId {
         self.next_id
     }
 
-    /// Queues the job `submit` describes, submitted at `now_ms`.
+    /// Queues the job `add` describes, added at `now_ms`.
     ///
     /// # Errors
     ///
     /// [`StateError::TooLarge`] when it needs more CPUs than the capacity.
-    pub fn submit(&mut self, submit: &Submit, now_ms: u64) -> Result<JobId, StateError> {
-        self.submit_job(submit, now_ms, false)
+    pub fn add(&mut self, add: &Add, now_ms: u64) -> Result<JobId, StateError> {
+        self.add_job(add, now_ms, false)
     }
 
-    pub(crate) fn submit_job(
+    pub(crate) fn add_job(
         &mut self,
-        submit: &Submit,
+        add: &Add,
         now_ms: u64,
         oversubscribe: bool,
     ) -> Result<JobId, StateError> {
         if !oversubscribe {
-            self.check_fits(submit.cpus)?;
+            self.check_fits(add.cpus)?;
         }
         let id = self.next_id;
         self.next_id = id.next().ok_or(StateError::IdsExhausted)?;
         self.jobs.insert(
             id,
             Job {
-                record: JobRecord::queued(id, submit, now_ms),
+                record: JobRecord::queued(id, add, now_ms),
                 oversubscribe,
-                env: Some(submit.env.clone()),
+                env: Some(add.env.clone()),
             },
         );
         self.queued.insert(id);
         Ok(id)
     }
 
-    /// Queues the jobs `submits` as the array `name`, in order: the job at
+    /// Queues the jobs `adds` as the array `name`, in order: the job at
     /// position `i` has index `i`. Nothing is queued when it fails.
     ///
     /// # Errors
@@ -294,37 +294,37 @@ impl State {
     /// every job of the earlier array is final), [`StateError::TooLarge`] for
     /// the first job that needs more CPUs than the capacity, or
     /// [`StateError::IdsExhausted`].
-    pub fn submit_array(
+    pub fn add_array(
         &mut self,
         name: &ArrayName,
-        submits: &[Submit],
+        adds: &[Add],
         now_ms: u64,
     ) -> Result<Vec<JobId>, StateError> {
-        if submits.is_empty() {
+        if adds.is_empty() {
             return Err(StateError::EmptyArray);
         }
         if self.arrays.contains_key(name) {
             return Err(StateError::ArrayExists(name.clone()));
         }
-        for submit in submits {
-            self.check_fits(submit.cpus)?;
+        for add in adds {
+            self.check_fits(add.cpus)?;
         }
         let mut next = self.next_id;
-        let mut ids = Vec::with_capacity(submits.len());
-        for _ in submits {
+        let mut ids = Vec::with_capacity(adds.len());
+        for _ in adds {
             ids.push(next);
             next = next.next().ok_or(StateError::IdsExhausted)?;
         }
         let mut array = BTreeMap::new();
-        for (index, (submit, id)) in submits.iter().zip(&ids).enumerate() {
+        for (index, (add, id)) in adds.iter().zip(&ids).enumerate() {
             let record =
-                JobRecord::queued(*id, submit, now_ms).in_array(ArrayJob::new(name.clone(), index));
+                JobRecord::queued(*id, add, now_ms).in_array(ArrayJob::new(name.clone(), index));
             self.jobs.insert(
                 *id,
                 Job {
                     record,
                     oversubscribe: false,
-                    env: Some(submit.env.clone()),
+                    env: Some(add.env.clone()),
                 },
             );
             self.queued.insert(*id);
@@ -456,13 +456,13 @@ impl State {
     }
 
     /// Whether the stale job `id` can be queued again, which
-    /// [`State::resubmit`] does without failing.
+    /// [`State::requeue`] does without failing.
     ///
     /// # Errors
     ///
     /// [`StateError::UnknownJob`], [`StateError::NotStale`], or
     /// [`StateError::TooLarge`] when the budget shrank below what it needs.
-    pub fn check_resubmit(&self, id: JobId) -> Result<(), StateError> {
+    pub fn check_requeue(&self, id: JobId) -> Result<(), StateError> {
         let job = self.jobs.get(&id).ok_or(StateError::UnknownJob(id))?;
         if job.state() != JobState::Stale {
             return Err(StateError::NotStale {
@@ -477,9 +477,9 @@ impl State {
     ///
     /// # Errors
     ///
-    /// The errors of [`State::check_resubmit`].
-    pub fn resubmit(&mut self, id: JobId, env: BTreeMap<String, String>) -> Result<(), StateError> {
-        self.check_resubmit(id)?;
+    /// The errors of [`State::check_requeue`].
+    pub fn requeue(&mut self, id: JobId, env: BTreeMap<String, String>) -> Result<(), StateError> {
+        self.check_requeue(id)?;
         let job = self.jobs.get_mut(&id).ok_or(StateError::UnknownJob(id))?;
         job.record.requeue()?;
         job.env = Some(env);
@@ -503,7 +503,7 @@ impl State {
     }
 
     /// Forgets the final jobs `ids`. Their ids are not reused. An array that
-    /// loses its last job is forgotten too, so its name can be submitted again.
+    /// loses its last job is forgotten too, so its name can be added again.
     ///
     /// # Errors
     ///
@@ -535,9 +535,9 @@ impl State {
         Ok(())
     }
 
-    /// Forgets the queued job `id`, which was just submitted and could not be
+    /// Forgets the queued job `id`, which was just added and could not be
     /// stored. Its id is not reused. An array that loses its last job is
-    /// forgotten too, so its name can be submitted again.
+    /// forgotten too, so its name can be added again.
     pub(crate) fn withdraw(&mut self, id: JobId) {
         let Some(job) = self.jobs.get(&id) else {
             return;
@@ -567,7 +567,7 @@ impl State {
         Ok(())
     }
 
-    /// The queued jobs in submit order, with their reservations and bypass flags.
+    /// The queued jobs in queue order, with their reservations and bypass flags.
     pub(crate) fn queued(&self) -> impl Iterator<Item = (JobId, NonZeroU32, bool)> + '_ {
         self.queued.iter().map(|id| {
             let job = &self.jobs[id];

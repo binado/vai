@@ -53,14 +53,14 @@ pub(crate) fn spawn(
 }
 
 /// Says what could not start: the program is looked up in the `PATH` the job
-/// was submitted with, and the working directory must exist.
+/// was added with, and the working directory must exist.
 fn spawn_error(record: &JobRecord, error: io::Error) -> io::Error {
     if error.kind() != io::ErrorKind::NotFound {
         return error;
     }
     let program = record.argv().program();
     let message = if record.cwd().is_dir() {
-        format!("{program}: command not found in the PATH the job was submitted with")
+        format!("{program}: command not found in the PATH the job was added with")
     } else {
         format!(
             "the working directory {} does not exist",

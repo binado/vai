@@ -80,7 +80,7 @@ impl FromStr for JobId {
 ///    │          │
 ///    │          └─ daemon dies ─▶ orphaned ──▶ lost | cancelled
 ///    │
-///    └─ daemon dies ─▶ stale ──resubmit──▶ queued
+///    └─ daemon dies ─▶ stale ──requeue──▶ queued
 /// ```
 ///
 /// A queued or stale job can also be cancelled.
@@ -103,7 +103,7 @@ pub enum JobState {
     Orphaned,
     /// An orphaned job whose process group ended; its exit status is unknown.
     Lost,
-    /// Was queued when the daemon died; must be resubmitted.
+    /// Was queued when the daemon died; must be requeued.
     Stale,
 }
 

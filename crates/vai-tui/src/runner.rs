@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use ratatui::DefaultTerminal;
 use ratatui::crossterm::event::{self, Event};
-use vai_api::{Client, JobId, LogStream, Status, SubmitOptions, Target};
+use vai_api::{AddOptions, Client, JobId, LogStream, Status, Target};
 
 use crate::{Action, App, render};
 
@@ -43,13 +43,13 @@ async fn event_loop(terminal: &mut DefaultTerminal, client: &Client) -> io::Resu
                     let result = client.cancel(vec![Target::Job(id)]).await;
                     report(&mut app, result.map(|_| format!("cancelled {id}")));
                 }
-                Action::Submit(argv) => {
-                    let result = client.submit(argv, SubmitOptions::new()).await;
-                    report(&mut app, result.map(|id| format!("submitted {id}")));
+                Action::Add(argv) => {
+                    let result = client.add(argv, AddOptions::new()).await;
+                    report(&mut app, result.map(|id| format!("added {id}")));
                 }
-                Action::Resubmit(id) => {
-                    let result = client.resubmit(vec![Target::Job(id)]).await;
-                    report(&mut app, result.map(|_| format!("resubmitted {id}")));
+                Action::Requeue(id) => {
+                    let result = client.requeue(vec![Target::Job(id)]).await;
+                    report(&mut app, result.map(|_| format!("requeued {id}")));
                 }
             }
             // Backdate the refresh so the next iteration reloads at once.
