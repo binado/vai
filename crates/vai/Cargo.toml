@@ -25,9 +25,9 @@ rmcp = { version = "3.12", features = ["server", "transport-io"] }
 tokio = { version = "1.47", features = ["rt"] }
 shlex = "2.0"
 thiserror = "2.0"
-vai-daemon = { version = "0.3.1", path = "../vai-daemon" }
-vai-tui = { version = "0.3.1", path = "../vai-tui" }
-vai-api = { version = "0.3.1", path = "../vai-api" }
+vai-daemon = { version = "0.3.2", path = "../vai-daemon" }
+vai-tui = { version = "0.3.2", path = "../vai-tui" }
+vai-api = { version = "0.3.2", path = "../vai-api" }
 
 [dev-dependencies]
 tempfile = "3.20"
