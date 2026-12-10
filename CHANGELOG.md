@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.4.0](https://github.com/binado/vai/compare/v0.3.2...v0.4.0) - 2026-12-10
+
+### Added
+
+- [**breaking**] rename submit and resubmit to add and requeue ([#94](https://github.com/binado/vai/pull/94))
+
 ## [0.3.2](https://github.com/binado/vai/compare/v0.3.1...v0.3.2) - 2026-12-10
 
 ### Added
