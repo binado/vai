@@ -1,5 +1,8 @@
 # vai
 
+[Read the vai Guide](https://binado.github.io/vai/).
+
+<!-- ANCHOR: guide -->
 `vai run` runs commands read as JSON Lines, one argv array per line, and waits for them, with each command's output grouped like GNU `parallel`.
 
 It does so through vai's per-user daemon, which queues jobs under a shared CPU budget, so several terminals or agent sessions can add work without oversubscribing the machine. See [The daemon](#the-daemon).
@@ -152,6 +155,17 @@ Malformed arguments are rejected as errors, and the daemon's refusals (an unknow
 
 - Commands, as shown in logs and failure lines, contain every argument. Keep secrets out of them.
 - vai waits for the end of its input before running anything, so it does not start commands while a producer is still writing.
+
+<!-- ANCHOR_END: guide -->
+
+## Build the documentation
+
+Run `mise run book` to build the guide into `target/book`, or
+`mise run serve` to preview it locally. Run `mise run doc` to build the
+Rust API reference.
+
+GitHub Pages publishes the guide from `main`. In the repository settings
+under **Pages → Build and deployment**, set **Source** to **GitHub Actions**.
 
 ## License
 

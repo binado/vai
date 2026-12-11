@@ -4,4 +4,5 @@
 !CHANGELOG.md
 !AGENTS.md
 !CLAUDE.md
+!/docs/*.md
 .DS_Store
