@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.4.1](https://github.com/binado/vai/compare/v0.4.0...v0.4.1) - 2026-12-11
+
+### Other
+
+- publish the vai guide with mdBook ([#96](https://github.com/binado/vai/pull/96))
+
 ## [0.4.0](https://github.com/binado/vai/compare/v0.3.2...v0.4.0) - 2026-12-10
 
 ### Added
