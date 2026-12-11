@@ -1,4 +1,5 @@
 [tools]
+mdbook = "0.5.4"
 prek = "latest"
 
 [hooks]
@@ -24,6 +25,12 @@ run = "cargo check --workspace --all-targets --all-features"
 
 [tasks.doc]
 run = 'RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --all-features'
+
+[tasks.book]
+run = "mdbook build"
+
+[tasks.serve]
+run = "mdbook serve"
 
 [tasks.ci]
 description = "Run formatting, lint, tests, build, and docs"

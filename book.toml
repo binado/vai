@@ -1,0 +1,12 @@
+[book]
+title = "The vai Guide"
+description = "Run commands from JSON Lines under a shared CPU budget."
+src = "docs"
+
+[build]
+build-dir = "target/book"
+
+[output.html]
+git-repository-url = "https://github.com/binado/vai"
+edit-url-template = "https://github.com/binado/vai/edit/main/README.md"
+site-url = "/vai/"
